@@ -1,6 +1,7 @@
 # StudyBuddy Technical Roadmap
 
-**Version:** 0.1  
+**Version:** 0.1
+
 **Planning baseline:** November 2026
 
 ## 1. Purpose
@@ -22,7 +23,7 @@ The repository documentation describes the following stack and structure:
 
 Documented PostgreSQL data includes flashcard decks/cards, review records, and login sessions. Browser IndexedDB (`margin-db`, `kv` store) is documented for documents, notes, quiz results, timer sessions, classes, assignments, and tutor conversations.
 
-The README has described a single-user login configuration using `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH`. Treat multi-user authorization as a target capability until verified in code and tested.
+The application uses a single-admin login configured with `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH`. Multi-user authorization is not enabled. The server-authoritative private-workspace and same-profile isolation target is approved in the P3-MU specifications, but implementation, remaining account decisions, and migration require separate authorization.
 
 ## 3. Architecture goals
 
@@ -69,7 +70,7 @@ This is a logical target, not a mandate to introduce new infrastructure. A modul
 
 ### 5.1 Target direction
 
-Move durable, user-owned learning data toward cloud persistence in PostgreSQL. Browser storage can remain useful for caches, drafts, offline work, or temporary state, but it should not silently become the only copy of important user data.
+The approved P3-MU target is PostgreSQL/backend authority for all private workspace records. Browser storage may provide only account-scoped caches, drafts, temporary state, and explicitly designed offline queues; it is not authoritative. This target is approved architecture, not implemented behavior.
 
 ### 5.2 Suggested data domains
 
@@ -114,7 +115,7 @@ Do not clear IndexedDB as part of a migration until the cloud copy has been veri
 
 ## 6. November implementation roadmap
 
-The dated sequence below is a planning baseline, not evidence of completed work or authorization to deploy. The user-provided Stage 12 review identifies the approved Phase 1 scope as **Core Infrastructure and Security**; this takes precedence over the earlier proposed Notes cloud-persistence pilot and AI-tutor-first ordering below. The Phase 1 implementation backlog is documented in `docs/architecture/PHASE_1_BACKLOG.md` and requires explicit user approval before implementation. The underlying twelve-stage source files were not found in the repository and should be added or linked for future independent verification.
+The dated sequence below is a planning baseline, not evidence of completed work or authorization to deploy. The user-provided Stage 12 review identifies the approved Phase 1 scope as **Core Infrastructure and Security**; this takes precedence over the earlier proposed Notes cloud-persistence pilot and AI-tutor-first ordering below. The user approved Phase 1 implementation on 2026-11-14. Work must follow `docs/architecture/PHASE_1_BACKLOG.md`; unresolved technical decisions and production actions still require separate approval. The underlying twelve-stage source files were not found in the repository and should be added or linked for future independent verification.
 
 ### Nov 9–15: audit and design
 - Map every feature to its frontend module, API route, service, repository, and storage location.
@@ -131,9 +132,23 @@ The dated sequence below is a planning baseline, not evidence of completed work 
 - Decide on migration history and backup/recovery before schema expansion.
 - Define identity, authorization, data ownership, API validation, and secure file handling.
 - Establish privacy, logging/monitoring, test/CI, and deployment verification foundations.
-- Preserve the current local/cloud storage boundary until a domain-specific migration is approved.
+- Phase 1 preserves the current runtime behavior. The separately approved P3-MU target requires a reviewed, separately authorized owner-scoped migration of private local domains; do not treat existing browser-local storage as the target architecture.
 
 **Exit criteria:** approved security/infrastructure policies are implemented and verified on non-production systems; see the dependency-aware backlog and do not infer production readiness from documentation alone.
+
+### P3-MU — Multi-user closed beta (Decisions A-D approved; staging prep authorized; Stage 2 account work not started)
+
+- Decisions A/B approve a PostgreSQL-authoritative private workspace and same-browser-profile account isolation using immutable server identities. Decisions C/D approve pending registration/active-only access and an isolated staging beta for the administrator plus approximately 3-4 testers, with production held for separate release approval. Browser storage is only an account-scoped cache; local namespaces do not protect against unrestricted access to the same OS account and developer tools.
+- Preserve the current single-admin runtime until Stage 2 is separately authorized and remaining technical dependencies are resolved: email delivery, object-storage provider/quotas, session inactivity timeout, administrator authenticator recovery, deletion/retention deadlines, independent backup storage/scheduling/alerting, and a populated restore with measured recovery time.
+- The architecture, migration, test, and security specifications are in `architecture/MULTI_USER_ARCHITECTURE_SPEC.md`, `architecture/MULTI_USER_MIGRATION_PLAN.md`, `architecture/MULTI_USER_TEST_PLAN.md`, and `architecture/MULTI_USER_SECURITY_REVIEW.md`; `architecture/MULTI_USER_EXPANSION_SPEC.md` retains the source audit.
+- `architecture/P3_MU_FINAL_DECISION_RESOLUTION.md` is the single approval reference for recommended defaults, unresolved decisions, and the staging implementation entry criteria.
+- Do not enable multiple accounts until every private resource is owner-scoped in PostgreSQL, all APIs enforce ownership, legacy data is safely imported, and the same-profile PostgreSQL/browser acceptance tests pass.
+- Keep P4/P5 database and production verification gaps open. This proposal does not authorize migration, deployment, or P6 work.
+- **Stage 1 staging safety preparation:** project-owner-confirmed Render service `studybuddy-staging` (free plan, Oregon) and Neon project `studybuddy-staging` (free plan, `aws-eu-west-2`), with production on separate Neon project `StudyBuddy`. The owner reports a synthetic staging create/read/delete test passed, a Neon `ci-test` branch is created for `TEST_DATABASE_URL`, and staging is pinned to Node 22 through Render `NODE_VERSION`. These external settings and the smoke test were not independently inspected from this repository. No production resource was changed.
+- **Risks and remaining checks:** `main` auto-deploys to production. Render services `StudyBuddy` and `StudyBuddy-1` also auto-deploy from `main`, and their database targets remain unverified. Render previously selected Node 26 because the engine requirement allowed newer versions. PostgreSQL integration tests against `ci-test` and production-wiring checks for those two services remain not done.
+- **Next:** P3-MU Stage 2 may begin only with separate authorization: account schema, immutable account IDs, `pending`/`active`/`rejected`/`suspended` lifecycle, and session-derived ownership. Development and verification must remain on `staging`, using staging resources and synthetic data only. Do not copy production data or deploy production changes.
+
+**Exit criteria:** remaining decisions resolved, separate implementation authorization, staging-only migration rehearsal, verified legacy-admin/data preservation, cross-account API and same-profile PostgreSQL/browser tests, and explicit beta deployment authorization.
 
 ### Subsequent AI tutor and connected-learning work (requires separate approval)
 - Separate provider integration from tutor business logic.
@@ -174,6 +189,7 @@ Handle rate limits, timeouts, provider errors, empty responses, and malformed st
 - Use secure session cookie settings appropriate to deployment.
 - Validate and normalize all input on the server.
 - Apply authorization checks to every user-owned resource.
+- In the current single-admin model, derive the server owner ID from the configured admin username and reject any authenticated session whose stored owner ID does not match it.
 - Use parameterized SQL.
 - Limit upload types and sizes; validate actual file content where possible.
 - Avoid logging passwords, session tokens, or private learning content unnecessarily.
@@ -206,3 +222,21 @@ A change is complete only when:
 ## 11. Technical decision register
 
 For each major decision, record: date, decision, alternatives considered, rationale, consequences, migration impact, and status. Do not silently change the storage model, authentication model, or module boundaries.
+
+### 2026-11-14 — P2 migration and recovery (partially implemented)
+
+- **Evidence:** The former `db/migrate.js` executed the unversioned `db/schema.sql`, including a legacy-card backfill. Production schema and Neon backup-plan capabilities remain unverified.
+- **Migration alternatives considered:** keep the existing whole-schema runner; dependency-free numbered SQL plus a ledger; add a migration library.
+- **Decision:** User approved dependency-free numbered SQL migrations, checksums, transactions where supported, advisory locking, and explicit status/up/adopt commands. Existing-database adoption must strictly verify the baseline and record it without executing migration SQL.
+- **Recovery alternatives considered:** Neon-managed recovery, logical backups, hybrid, or defer.
+- **Decision:** The user directed using the available Neon Free-plan history window (six hours) for Phase 1 and proceeding to P3. Keep the RTO ≤1 business day as an unverified target; do not add paid infrastructure or another provider without separate approval.
+- **Verification:** Migration database integration passed. A snapshot from within the history window restored to a separate test branch, ready in approximately 108 seconds. The restored database was empty, so application-data recovery and end-to-end RTO remain Unverified. The project default was restored to its original branch; the temporary restore resources expire automatically.
+- **Status:** Partially implemented; application-data recovery and full RTO remain Unverified. No production operation is authorized.
+
+### 2026-11-14 — P3 single-admin ownership boundary
+
+- **Decision:** Preserve the existing single-admin product and define its ownership boundary; defer multi-user authorization pending a separate product decision.
+- **Implementation:** Protected API identity is derived from and validated against the server-side session. Assignment workspace queries scope rows by the session-derived owner. Decks, cards, and reviews remain singleton-admin data without per-row ownership.
+- **Consequences:** No schema migration, user table, login/API contract change, or multi-user access was introduced. A configured username change invalidates sessions carrying the previous derived owner identifier.
+- **Verification:** Middleware tests cover forged owner IDs and mismatched session owners; PostgreSQL integration verifies assignment-brief isolation between two synthetic owner IDs. Full regression and migration integration suites pass.
+- **Status:** Implemented for the single-admin scope; multi-user expansion remains Unresolved and disabled.

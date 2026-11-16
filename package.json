@@ -9,9 +9,12 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "migrate": "node db/migrate.js",
+    "migrate": "node db/migrate.js up",
+    "migrate:status": "node db/migrate.js status",
+    "migrate:adopt": "node db/migrate.js adopt",
+    "test:db-migrations": "node --test test/migrations.integration.test.js",
     "hash-password": "node scripts/hash-password.js",
-    "test": "node --test test/sm2.test.js test/auth.test.js test/routes.test.js test/services.test.js test/calendar-data.test.mjs test/backup-data.test.mjs test/db.routes.test.js"
+    "test": "node --test test/environment.test.js test/migrations.test.js test/sm2.test.js test/auth.test.js test/routes.test.js test/request-security.test.js test/services.test.js test/calendar-data.test.mjs test/backup-data.test.mjs test/document-processing.test.mjs test/migration-guard.test.js test/db.routes.test.js"
   },
   "keywords": [
     "study",
