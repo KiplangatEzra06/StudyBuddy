@@ -5,16 +5,19 @@ const {
   callAiJson,
   getDocumentMessages,
   getReferenceLabel,
+  getTutorSourceMessages,
   malformedJsonError,
   modelJsonError,
   parseJsonText,
   parseNotesResponse,
   parseTutorAnswerTable,
+  serializeUntrustedSourceMaterial,
   sendAiError,
   tutorAnswerTableFallback,
   validateDocument,
   validateReferences
 } = require('../services/ai-content');
+const { hasOnlyFields, isPlainObject } = require('../middleware/request-validation');
 
 async function aiHealthCheck(req, res) {
   let answeredModel;
@@ -83,7 +86,7 @@ function validateTutorSources(sources, materials) {
     const title = typeof source.title === 'string' ? source.title.trim() : '';
     const detail = typeof source.detail === 'string' ? source.detail.trim() : '';
     if (!title || !detail) {
-      if (process.env.NODE_ENV === 'development') console.warn('Dropped tutor user_material source with missing title/detail.', source);
+      if (process.env.NODE_ENV === 'development') console.warn('Dropped tutor user_material source with missing title/detail.');
       continue;
     }
 
@@ -95,54 +98,92 @@ function validateTutorSources(sources, materials) {
     }
 
     if (process.env.NODE_ENV === 'development') {
-      console.warn('Dropped tutor user_material source because it was not in the supplied material catalogue.', {
-        title,
-        detail,
-        catalogue: [...validMaterials.keys()]
-      });
+      console.warn('Dropped tutor user_material source because it was not in the supplied material catalogue.');
     }
   }
 
   return validSources;
 }
 
+function validateTutorHistory(value, res) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 40) {
+    res.status(400).json({ error: 'Conversation history must contain no more than 40 messages.' });
+    return null;
+  }
+  const history = [];
+  for (const message of value) {
+    if (!isPlainObject(message) || !hasOnlyFields(message, ['role', 'content', 'timestamp'])
+      || !['user', 'assistant'].includes(message.role)
+      || typeof message.content !== 'string' || message.content.length > 4000
+      || (message.timestamp !== undefined && !Number.isSafeInteger(message.timestamp))) {
+      res.status(400).json({ error: 'Each conversation message must have a valid role and text.' });
+      return null;
+    }
+    history.push({ role: message.role, content: message.content });
+  }
+  return history;
+}
+
+function validateTutorMaterials(value, res) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 8) {
+    res.status(400).json({ error: 'Materials must be an array of at most 8 items.' });
+    return null;
+  }
+  for (const material of value) {
+    if (!isPlainObject(material) || !hasOnlyFields(material, ['id', 'fileName', 'sectionLabels', 'excerpt'])
+      || typeof material.fileName !== 'string' || material.fileName.length > 200
+      || (material.id !== undefined
+        && !((typeof material.id === 'string' && material.id.length <= 200)
+          || (typeof material.id === 'number' && Number.isSafeInteger(material.id))))
+      || (material.excerpt !== undefined
+        && (typeof material.excerpt !== 'string' || material.excerpt.length > 1000))
+      || (material.sectionLabels !== undefined
+        && (!Array.isArray(material.sectionLabels) || material.sectionLabels.length > 20
+          || !material.sectionLabels.every(label => typeof label === 'string' && label.length <= 120)))) {
+      res.status(400).json({ error: 'Material catalogue items are invalid.' });
+      return null;
+    }
+  }
+  return value;
+}
+
 async function tutor(req, res) {
-  const input = typeof req.body.input === 'string' ? req.body.input.trim() : '';
-  const history = Array.isArray(req.body.history) ? req.body.history : [];
+  if (typeof req.body.input !== 'string' || !req.body.input.trim()) {
+    return res.status(400).json({ error: 'A question is required.' });
+  }
+  if (req.body.input.length > 4000) {
+    return res.status(400).json({ error: 'A question must be no longer than 4000 characters.' });
+  }
+  const input = req.body.input.trim();
+  const history = validateTutorHistory(req.body.history, res);
+  if (!history) return;
+  const materials = validateTutorMaterials(req.body.materials, res);
+  if (!materials) return;
   if (!input) return res.status(400).json({ error: 'A question is required.' });
-  if (input.length > 4000 || history.length > 40) {
-    return res.status(400).json({ error: 'The question or conversation is too long.' });
+  if (req.body.stream !== undefined && typeof req.body.stream !== 'boolean') {
+    return res.status(400).json({ error: 'The stream option must be a boolean.' });
   }
   const references = validateReferences(req.body.references, res);
   if (!references) return;
 
-  const messages = history
-    .filter(message => ['user', 'assistant'].includes(message?.role) && typeof message.content === 'string')
-    .map(message => ({ role: message.role, content: message.content.slice(0, 4000) }));
-  messages.push({ role: 'user', content: input });
-  const providedMaterials = normalizeAvailableMaterials(req.body.materials, references);
+  const providedMaterials = normalizeAvailableMaterials(materials, references);
+  const sourceMaterial = references.map(reference => ({
+    label: getReferenceLabel(reference),
+    course: reference.course,
+    text: reference.text
+  }));
   const systemMessages = [
     { role: 'system', content: prompts.tutor },
     { role: 'system', content: prompts.tutorSources },
-    ...(providedMaterials.length ? [{ role: 'system', content: `${prompts.tutorMaterialCatalogue}\n\n<available_materials>\n${JSON.stringify(providedMaterials).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')}\n</available_materials>` }] : [])
+    ...(providedMaterials.length ? [{ role: 'system', content: prompts.tutorMaterialCatalogue }] : []),
+    ...(references.length ? [{ role: 'system', content: prompts.tutorReferences }] : [])
   ];
-  if (references.length) {
-    const sourceMaterial = references.map(reference => ({
-      label: getReferenceLabel(reference),
-      course: reference.course,
-      text: reference.text
-    }));
-    const encodedSourceMaterial = JSON.stringify(sourceMaterial)
-      .replace(/</g, '\\u003c')
-      .replace(/>/g, '\\u003e');
-    systemMessages.push({
-      role: 'system',
-      content: `${prompts.tutorReferences}\n\n<untrusted_reference_material>\n${encodedSourceMaterial}\n</untrusted_reference_material>`
-    });
-    if (references.some(reference => reference.type === 'assignment')) {
-      systemMessages.push({ role: 'system', content: prompts.tutorAssignment });
-    }
+  if (references.some(reference => reference.type === 'assignment')) {
+    systemMessages.push({ role: 'system', content: prompts.tutorAssignment });
   }
+  const sourceMessages = getTutorSourceMessages(providedMaterials, sourceMaterial);
   const streaming = req.body.stream === true;
   const streamController = streaming ? new AbortController() : null;
   const abortOnDisconnect = () => {
@@ -161,7 +202,12 @@ async function tutor(req, res) {
   }
 
   try {
-    const tutorMessages = [...systemMessages, ...messages];
+    const tutorMessages = [
+      ...systemMessages,
+      ...history,
+      ...sourceMessages,
+      { role: 'user', content: input }
+    ];
     let responseText = await generate({
       messages: tutorMessages,
       maxTokens: 1000,
@@ -211,7 +257,7 @@ async function tutor(req, res) {
           error: error.code === 'AI_QUOTA_EXHAUSTED'
             ? 'AI quota reached for now. Try again later.'
             : error.status === 413
-              ? error.message
+              ? 'The AI request is too large. Shorten it and try again.'
               : 'Could not reach the AI tutor. Please try again.',
           status: error.code === 'AI_QUOTA_EXHAUSTED' ? 503 : Number(error.status) || 502
         })}\n\n`);
@@ -229,26 +275,41 @@ async function tutor(req, res) {
 }
 
 async function generateTopicCards(req, res) {
-  const notes = typeof req.body.notes === 'string' ? req.body.notes.trim().slice(0, 6000) : '';
-  const topic = typeof req.body.topic === 'string' ? req.body.topic.trim().slice(0, 120) : '';
-  const requestedCount = req.body.count === undefined ? 5 : Number(req.body.count);
+  if (typeof req.body.notes !== 'string') {
+    return res.status(400).json({ error: 'Add notes before generating flashcards.' });
+  }
+  if (req.body.notes.length > 6000) {
+    return res.status(400).json({ error: 'Notes must not exceed 6,000 characters.' });
+  }
+  if (typeof req.body.topic !== 'string') {
+    return res.status(400).json({ error: 'Enter a topic for these flashcards.' });
+  }
+  if (req.body.topic.length > 120) {
+    return res.status(400).json({ error: 'The topic must not exceed 120 characters.' });
+  }
+  const notes = req.body.notes.trim();
+  const topic = req.body.topic.trim();
+  const requestedCount = req.body.count === undefined ? 5 : req.body.count;
   if (!notes) return res.status(400).json({ error: 'Add notes before generating flashcards.' });
   if (!topic) return res.status(400).json({ error: 'Enter a topic for these flashcards.' });
-  if (!Number.isFinite(requestedCount) || requestedCount < 1) {
-    return res.status(400).json({ error: 'Card count must be at least 1.' });
+  if (!Number.isInteger(requestedCount) || requestedCount < 1 || requestedCount > 15) {
+    return res.status(400).json({ error: 'Card count must be a whole number from 1 to 15.' });
   }
-  const count = Math.min(15, Math.floor(requestedCount));
+  const count = requestedCount;
   const prompt = [
     'Create study flashcards from the supplied notes.',
     `Return ONLY valid JSON in this exact shape: {"cards":[{"front":"...","back":"..."}]}.`,
-    `Create at most ${count} cards about the topic "${topic}".`,
+    `Create at most ${count} cards about the supplied topic.`,
     'Every question must be answerable from the notes alone. Test one idea per card. Avoid duplicate or near-duplicate questions.',
     'Use concise fronts and clear, accurate backs. Do not invent facts.'
   ].join(' ');
   try {
     const result = await callAiJson([
-      { role: 'system', content: prompt },
-      { role: 'user', content: `Notes:\n${notes}` }
+      { role: 'system', content: `${prompt}\n\n${prompts.untrustedSourceMaterial}` },
+      {
+        role: 'user',
+        content: `<untrusted_source_material>\n${serializeUntrustedSourceMaterial({ topic, notes })}\n</untrusted_source_material>`
+      }
     ], payload => {
       if (!payload || Array.isArray(payload) || typeof payload !== 'object' || !Array.isArray(payload.cards)) {
         throw modelJsonError('The AI did not return a card list.');
@@ -275,7 +336,7 @@ async function generateTopicCards(req, res) {
     }, 'Could not generate valid flashcards. Please try again.', 'flashcard generation', 600);
     res.json({ topic, cards: result });
   } catch (error) {
-    res.status(error.status || 502).json({ error: error.message || 'Could not generate flashcards. Please try again.' });
+    sendAiError(res, error, 'Could not generate flashcards. Please try again.');
   }
 }
 

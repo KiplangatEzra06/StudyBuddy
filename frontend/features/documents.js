@@ -5,77 +5,42 @@ import { emit } from '../shared/bus.js';
 import { idbSet } from '../services/storage.js';
 import { confirmDeletion, softDeleteRecords } from '../shared/undo.js';
 import { paginateToFit } from '../shared/fit-paginator.js';
+import {
+  dataUrlToDocumentBlob,
+  decodeUtf8Text,
+  extractPdfPageText,
+  extractPdfText,
+  MAX_DOCUMENT_TEXT_LENGTH,
+  normalizeExtractedText,
+  safeDocumentMimeType,
+  validateLocalDocumentFile
+} from '../shared/document-processing.js';
 
 let renderProgress = () => {};
+
+export { extractPdfPageText, normalizeExtractedText };
+export { safeDocumentMimeType, validateLocalDocumentFile as validateDocumentFile };
 
 export function changeDocumentPage(index) {
   state.documentPageIndex = Math.max(0, Math.min(Number(index) || 0, state.documentTextPages.length - 1));
   renderDocumentPage();
 }
 
-export function normalizeExtractedText(text) {
-  return String(text || '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\uF0B7\u2022\u25AA\u25CF\u25E6]/g, '•')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uE000-\uF8FF\uFFFD]/g, '')
-    .split('\n')
-    .map(line => line.replace(/[ \t]+/g, ' ').trim())
-    .join('\n')
-    .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n')
-    .trim();
-}
-
-export function extractPdfPageText(items) {
-  const lines = [];
-  items.filter(item => typeof item.str === 'string' && item.str.trim()).forEach(item => {
-    const transform = item.transform || [];
-    const x = Number(transform[4]) || 0;
-    const y = Number(transform[5]) || 0;
-    const fontSize = Math.abs(Number(transform[3])) || 10;
-    let line = lines.find(candidate => Math.abs(candidate.y - y) <= Math.max(2, fontSize * 0.22));
-    if (!line) {
-      line = { y, fontSize, items: [] };
-      lines.push(line);
-    }
-    line.items.push({ x, width: Number(item.width) || 0, text: item.str });
-  });
-
-  lines.sort((a, b) => b.y - a.y);
-  return lines.map((line, index) => {
-    line.items.sort((a, b) => a.x - b.x);
-    let text = '';
-    let previousEnd = null;
-    line.items.forEach(item => {
-      const gap = previousEnd === null ? 0 : item.x - previousEnd;
-      if (text && gap > 1.25) text += ' ';
-      text += item.text;
-      previousEnd = item.x + item.width;
-    });
-    const next = lines[index + 1];
-    const blankLine = next && line.y - next.y > Math.max(line.fontSize, next.fontSize) * 1.65;
-    return `${text.trim()}${blankLine ? '\n' : ''}`;
-  }).join('\n');
-}
-
 export async function parseDocumentFile(file) {
-  if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
-    if (!window.pdfjsLib) throw new Error('PDF parser did not load. Check your connection and try again.');
-    const buffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const chunks = [];
-    for (let pageNo = 1; pageNo <= pdf.numPages; pageNo++) {
-      const page = await pdf.getPage(pageNo);
-      const content = await page.getTextContent();
-      chunks.push(extractPdfPageText(content.items));
-    }
-    const originalText = chunks.join('\n\n').trim();
-    return { originalText, extractedText: normalizeExtractedText(originalText) };
+  const validation = validateLocalDocumentFile(file);
+  if (validation.error) throw new Error(validation.error);
+  const buffer = new Uint8Array(await file.arrayBuffer());
+  let originalText;
+  if (validation.mimeType === 'application/pdf') {
+    originalText = await extractPdfText(buffer);
+  } else {
+    originalText = decodeUtf8Text(buffer);
   }
-  if (file.type === 'text/plain' || file.name.toLowerCase().endsWith('.txt')) {
-    const originalText = await file.text();
-    return { originalText, extractedText: normalizeExtractedText(originalText) };
+  const extractedText = normalizeExtractedText(originalText);
+  if (extractedText.length > MAX_DOCUMENT_TEXT_LENGTH) {
+    throw new Error(`Extracted text must not exceed ${MAX_DOCUMENT_TEXT_LENGTH} characters.`);
   }
-  throw new Error('Only PDF and TXT files are supported in v1.');
+  return { originalText, extractedText };
 }
 
 export async function blobToDataUrl(blob) {
@@ -87,13 +52,8 @@ export async function blobToDataUrl(blob) {
   });
 }
 
-export function dataUrlToBlob(dataUrl) {
-  const [meta, body] = dataUrl.split(',');
-  const mime = (meta.match(/data:(.*?);base64/) || [, 'application/octet-stream'])[1];
-  const bin = atob(body);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return new Blob([arr], { type: mime });
+export function dataUrlToBlob(dataUrl, expectedMimeType) {
+  return dataUrlToDocumentBlob(dataUrl, expectedMimeType);
 }
 
 export async function addDocument() {
@@ -101,6 +61,7 @@ export async function addDocument() {
   if (!file) return setStatus('doc-status', 'Choose a PDF or TXT file first.');
   setStatus('doc-status', 'Extracting text...');
   try {
+    const { mimeType } = validateDocumentFile(file);
     const { originalText, extractedText } = await parseDocumentFile(file);
     if (!extractedText) throw new Error('No readable text was found.');
     const now = Date.now();
@@ -112,9 +73,9 @@ export async function addDocument() {
       unit: $('doc-unit').value.trim(),
       favorite: $('doc-favorite').value === 'yes',
       fileName: file.name,
-      fileType: file.type || (file.name.endsWith('.pdf') ? 'application/pdf' : 'text/plain'),
+      fileType: mimeType,
       fileSize: file.size,
-      fileData: await blobToDataUrl(file),
+      fileData: await blobToDataUrl(file.slice(0, file.size, mimeType)),
       originalExtractedText: originalText,
       extractedText,
       uploadedAt: now,
@@ -308,12 +269,22 @@ export function previewDocument(id) {
 export function openRawDocument(id) {
   const doc = state.documents.find(d => d.id === id);
   if (!doc || !doc.fileData) return;
-  doc.lastOpened = Date.now();
-  const url = URL.createObjectURL(dataUrlToBlob(doc.fileData));
-  window.open(url, '_blank', 'noopener');
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-  idbSet('documents', state.documents);
-  renderDocuments();
+  const mimeType = safeDocumentMimeType(doc.fileName, doc.fileType);
+  if (!mimeType) return setStatus('doc-status', 'Only saved PDF and plain-text files can be opened safely.');
+  try {
+    const blob = dataUrlToBlob(doc.fileData, mimeType);
+    if (Number.isSafeInteger(doc.fileSize) && doc.fileSize !== blob.size) {
+      throw new Error('Saved document size does not match its content.');
+    }
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    doc.lastOpened = Date.now();
+    idbSet('documents', state.documents);
+    renderDocuments();
+  } catch {
+    setStatus('doc-status', 'The saved document file is invalid or exceeds the supported size.');
+  }
 }
 
 export function renderTaxonomy() {
@@ -344,14 +315,13 @@ export function renderTaxonomy() {
 }
 
 function updateSelectedUpload(file) {
-  const allowed = file && (file.type === 'application/pdf' || file.type === 'text/plain'
-    || /\.(pdf|txt)$/i.test(file.name));
-  if (!file || !allowed) {
+  const validation = validateDocumentFile(file);
+  if (validation.error) {
     $('document-metadata').classList.add('hidden');
     $('upload-dropzone').classList.remove('has-file');
     $('upload-file-name').classList.add('hidden');
     $('upload-file-name').textContent = '';
-    if (file) setStatus('doc-status', 'Only PDF and TXT files are supported.');
+    if (file) setStatus('doc-status', validation.error);
     return;
   }
   $('document-metadata').classList.remove('hidden');

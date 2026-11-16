@@ -1,5 +1,7 @@
 # Phase 0 Review Response
 
+> **Historical snapshot:** This response records the status at the time of the original Phase 0 review. Later decisions supersede its statements about Phase 1 approval, multi-user scope, private-data storage, account lifecycle, and beta scope. For the current status, see [P3_MU_FINAL_DECISION_RESOLUTION.md](./P3_MU_FINAL_DECISION_RESOLUTION.md).
+
 ## Summary
 
 The submitted review correctly identified that the earlier Phase 1 backlog did not match the approved Core Infrastructure and Security scope and that several audit statements were insufficiently precise. The seven requested Phase 0 documents have been corrected, and this response records the evidence, remaining limitations, and approval status.
@@ -38,15 +40,17 @@ This was a documentation/planning-only task. Application code, prompts, APIs, sc
 
 This response is the additional requested document.
 
-## Remaining unresolved decisions
+## Remaining unresolved decisions at the time of this response
 
-The detailed decision register is in `TECHNICAL_DECISION_LOG.md`. Near-term decisions include:
+The list below is preserved as a historical snapshot. Its first three items were subsequently resolved in part or superseded; other items remain open unless noted in the current P3-MU decision register.
 
-1. Whether the app remains single-admin or when/if multi-user authorization is in scope.
-2. Which local domains, if any, should move to PostgreSQL and their source-of-truth rules.
-3. Migration history, production migration execution, backup objectives and verified restore process.
+The detailed current register is in `TECHNICAL_DECISION_LOG.md` and `P3_MU_FINAL_DECISION_RESOLUTION.md`. At the time of this response:
+
+1. **Superseded:** Whether the app remains single-admin or when/if multi-user authorization is in scope. On 2026-11-16, the owner approved the closed-beta scope, pending/active/rejected/suspended account lifecycle, and isolated staging/separate Neon test database requirement. Multi-user implementation remains separately unauthorized.
+2. **Resolved as an architecture requirement:** Which private workspace domains are server-authoritative. Decisions A/B approved PostgreSQL/backend authority for all private workspace records and same-profile account isolation on 2026-11-16. The migration and implementation remain pending.
+3. **Partly resolved:** Migration history and Phase 1 recovery baseline. On 2026-11-14, numbered SQL migrations and use of the verified six-hour Neon Free history window for Phase 1 were accepted. Application-data recovery and one-business-day RTO remain unverified; stronger beta recovery requirements still need approval.
 4. Whether uploaded assignment source files need durable retrieval and what retention/storage policy applies.
-5. Offline queued operation, idempotency, conflict, deletion and retry behavior.
+5. Account-scoped offline draft/queue, idempotency, conflict, deletion and retry behavior beyond the approved cache/draft boundary.
 6. Tutor mode selection and backend assessment restrictions; mastery/evidence methodology.
 7. Retrieval, source provenance, supported file formats, vector search and OCR extension strategy.
 8. Memory schema, learner review/deletion controls, retention and preference reconciliation.
@@ -71,6 +75,6 @@ These are not silently resolved by this documentation update.
 
 **Overall Phase 0 exit gate: partially complete.** Repository structure, stack, schema, current storage, API surfaces, AI prompts/provider, tests and deployment files were inspected. Live production behavior, actual database integration/backups, browser-level workflows, and independent verification of the full twelve-stage source blueprints remain outstanding.
 
-## Phase 1 approval status
+## Phase 1 approval status recorded at the time of this response
 
-The Phase 1 backlog is ready for user review as a proposal. It is **not approved for implementation**. Do not begin Phase 1 until the user explicitly approves its scope and any unresolved decisions required by the first task.
+At the time this response was written, the Phase 1 backlog was described as a proposal and **not approved for implementation**. That statement was superseded by the user's explicit Phase 1 implementation authorization on 2026-11-14. Phase 1 work was later completed or recorded with verification limits in `PHASE_1_IMPLEMENTATION_LOG.md`; production operations remain separately unauthorized.

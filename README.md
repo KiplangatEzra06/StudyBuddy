@@ -13,29 +13,27 @@ Margin is a single-user study app with local browser features and a Neon-backed 
 
 Requires Node.js 22 or newer.
 
+Copy `.env.example` to `.env` and set `DATABASE_URL` to a non-production PostgreSQL database before running migrations. Never commit `.env`.
+
 ```bash
 npm install
 npm run migrate
 npm start
 ```
 
-Create a `.env` file and set the required variables listed below.
-
 Open `http://localhost:3000`.
 
-## Required environment variables
+## Environment configuration
 
-Set these values in `.env`:
+`DATABASE_URL` is required in every environment. The other requirements depend on the environment and feature:
 
-- `ADMIN_USERNAME`: the single admin username
-- `ADMIN_PASSWORD_HASH`: a bcrypt hash generated with `npm run hash-password`
-- `SESSION_SECRET`: a long random string (32+ chars in production)
-- `AI_BASE_URL`: OpenAI-compatible API URL (Groq: `https://api.groq.com/openai/v1`)
-- `AI_API_KEY`: API key for the configured AI provider
-- `AI_MODEL`: primary model (default: `openai/gpt-oss-120b`)
-- `AI_FALLBACK_MODELS`: comma-separated fallback models (default: `openai/gpt-oss-20b,qwen/qwen3-32b`)
-- `DATABASE_URL`: Neon pooled PostgreSQL connection string with `sslmode=require`
-- `PORT`: optional, defaults to `3000`
+- `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH`: required to sign in; both are required at production startup. Generate the hash with `npm run hash-password`.
+- `SESSION_SECRET`: required in production and must be at least 32 characters. In non-production, an ephemeral random secret is generated when this is blank.
+- `AI_BASE_URL` and `AI_API_KEY`: required only when using AI features. The app can start without AI configuration. For Groq, the base URL is `https://api.groq.com/openai/v1`.
+- `AI_MODEL`: optional; defaults to `openai/gpt-oss-120b`.
+- `AI_FALLBACK_MODELS`: optional; defaults to `openai/gpt-oss-20b,qwen/qwen3-32b`.
+- `PORT`: optional; defaults to `3000`.
+- `DATABASE_URL`: Neon pooled PostgreSQL connection string with `sslmode=require`.
 
 Do not expose secrets in frontend code.
 
@@ -57,7 +55,7 @@ If you want to avoid putting the password in your shell history, run the command
 ## API and database notes
 
 - The app requires `DATABASE_URL` at startup; the server fails fast with a clear message if it is missing.
-- The migration script is idempotent and creates the required database tables and indexes.
+- Numbered database migrations are tracked in PostgreSQL; check status and apply pending migrations explicitly.
 - The session table is created by the same migration flow.
 - Protected state-changing routes require JSON content and the `X-Requested-With: StudyBuddy` header.
 
@@ -77,7 +75,10 @@ The same route is available on Render after sign-in. It never returns the API ke
 npm run migrate
 ```
 
-This is safe to rerun; it creates the schema and indexes if missing.
+The migration command applies only ordered, unapplied SQL migrations and is safe to rerun. Check the current database state with `npm run migrate:status`. For an existing database, inspect and verify its current schema before using `npm run migrate:adopt`; adoption records the frozen baseline without executing it or modifying existing records. Never use adoption as a substitute for schema verification.
+Always verify that `DATABASE_URL` points to the intended non-production database before running it. Mutating a remote database requires explicitly forwarding `--confirm-remote-database`; production additionally requires `--confirm-production`, which is not a substitute for separate approval. Destructive migrations require an additional review marker and `--approve-destructive-migrations`. See [the database recovery runbook](./docs/architecture/DATABASE_RECOVERY_RUNBOOK.md).
+
+The current recovery targets are provisional: RPO no greater than 24 hours and RTO no greater than one business day. Verify the active Neon plan, backup retention and restore procedure against those targets before relying on them. No production recovery configuration or restore has been verified.
 
 ## Render deployment
 
@@ -91,11 +92,14 @@ Add these environment variables in Render:
 - `ADMIN_USERNAME`
 - `ADMIN_PASSWORD_HASH`
 - `SESSION_SECRET`
+- `DATABASE_URL=<Neon pooled PostgreSQL connection string with sslmode=require>`
+
+For AI features, also configure:
+
 - `AI_BASE_URL=https://api.groq.com/openai/v1`
 - `AI_API_KEY`
 - `AI_MODEL=openai/gpt-oss-120b`
 - `AI_FALLBACK_MODELS=openai/gpt-oss-20b,qwen/qwen3-32b`
-- `DATABASE_URL=<Neon pooled PostgreSQL connection string with sslmode=require>`
 
 Render provides `PORT` automatically.
 

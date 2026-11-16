@@ -9,6 +9,11 @@ const {
 const { databaseFailure } = require('../services/database-errors');
 const cardsRepository = require('../repositories/cards');
 const decksRepository = require('../repositories/decks');
+const { isDatabaseId } = require('../middleware/request-validation');
+
+function isValidDeckName(value) {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= 120;
+}
 
 async function listDecks(req, res) {
   try {
@@ -20,8 +25,8 @@ async function listDecks(req, res) {
 }
 
 async function createDeck(req, res) {
+  if (!isValidDeckName(req.body.name)) return res.status(400).json({ error: 'Enter a name for the deck.' });
   const name = normalizeDeckName(req.body.name);
-  if (!name) return res.status(400).json({ error: 'Enter a name for the deck.' });
   try {
     const deck = await decksRepository.createDeck(query, name);
     res.status(201).json({ deck });
@@ -31,9 +36,9 @@ async function createDeck(req, res) {
 }
 
 async function renameDeck(req, res) {
+  if (!isDatabaseId(req.params.id)) return res.status(400).json({ error: 'A valid deck ID is required.' });
+  if (!isValidDeckName(req.body.name)) return res.status(400).json({ error: 'Enter a name for the deck.' });
   const name = normalizeDeckName(req.body.name);
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'A valid deck ID is required.' });
-  if (!name) return res.status(400).json({ error: 'Enter a name for the deck.' });
   try {
     const updated = await decksRepository.renameDeck(transaction, req.params.id, name);
     if (!updated) return res.status(404).json({ error: 'This deck no longer exists.' });
@@ -45,7 +50,7 @@ async function renameDeck(req, res) {
 }
 
 async function deleteDeck(req, res) {
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'A valid deck ID is required.' });
+  if (!isDatabaseId(req.params.id)) return res.status(400).json({ error: 'A valid deck ID is required.' });
   try {
     const deleted = await decksRepository.deleteDeck(query, req.params.id);
     if (!deleted.rowCount) return res.status(404).json({ error: 'This deck no longer exists.' });
@@ -65,13 +70,17 @@ async function listCards(req, res) {
 }
 
 async function createCard(req, res) {
-  const card = validateCardInput(req.body);
+  const card = validateCardInput(req.body, { allowDeckFields: true });
   if (card.error) return res.status(400).json({ error: card.error });
-  const deckId = typeof req.body.deck_id === 'string' || typeof req.body.deck_id === 'number'
-    ? String(req.body.deck_id)
-    : '';
+  if (req.body.deck_name !== undefined
+    && (typeof req.body.deck_name !== 'string' || req.body.deck_name.length > 120)) {
+    return res.status(400).json({ error: 'Enter a name for the deck.' });
+  }
+  if (req.body.deck_id !== undefined && !isDatabaseId(req.body.deck_id)) {
+    return res.status(400).json({ error: 'A valid deck ID is required.' });
+  }
+  const deckId = req.body.deck_id === undefined ? '' : String(req.body.deck_id);
   const deckName = normalizeDeckName(req.body.deck_name || req.body.subject) || 'General';
-  if (deckId && !/^\d+$/.test(deckId)) return res.status(400).json({ error: 'A valid deck ID is required.' });
   try {
     const saved = await cardsRepository.createCard(transaction, CARD_SELECT, findOrCreateDeck, {
       deckId,
@@ -86,13 +95,11 @@ async function createCard(req, res) {
 }
 
 async function updateCard(req, res) {
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
-  const card = validateCardInput(req.body);
+  if (!isDatabaseId(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
+  const card = validateCardInput(req.body, { allowDeckFields: true });
   if (card.error) return res.status(400).json({ error: card.error });
-  const deckId = typeof req.body.deck_id === 'string' || typeof req.body.deck_id === 'number'
-    ? String(req.body.deck_id)
-    : '';
-  if (!/^\d+$/.test(deckId)) return res.status(400).json({ error: 'A valid deck ID is required.' });
+  if (!isDatabaseId(req.body.deck_id)) return res.status(400).json({ error: 'A valid deck ID is required.' });
+  const deckId = String(req.body.deck_id);
   try {
     const updated = await cardsRepository.updateCard(transaction, CARD_SELECT, {
       id: req.params.id,
@@ -108,7 +115,10 @@ async function updateCard(req, res) {
 }
 
 async function deleteCard(req, res) {
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
+  if (!isDatabaseId(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
+  if (req.query.purge !== undefined && !['true', 'false'].includes(req.query.purge)) {
+    return res.status(400).json({ error: 'The purge query parameter must be true or false.' });
+  }
   try {
     const result = req.query.purge === 'true'
       ? await cardsRepository.purgeCard(query, req.params.id)
@@ -121,7 +131,7 @@ async function deleteCard(req, res) {
 }
 
 async function restoreCard(req, res) {
-  if (!/^\d+$/.test(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
+  if (!isDatabaseId(req.params.id)) return res.status(400).json({ error: 'A valid card ID is required.' });
   try {
     const result = await cardsRepository.restoreCard(query, req.params.id);
     if (!result.rowCount) return res.status(404).json({ error: 'This flashcard can no longer be restored.' });
@@ -138,8 +148,14 @@ async function importCards(req, res) {
   const imported = [];
   const seen = new Set();
   for (const input of req.body.cards) {
-    const card = validateCardInput(input);
+    const card = validateCardInput(input, { allowDeckFields: true, allowLegacyFields: true });
     if (card.error) return res.status(400).json({ error: card.error });
+    for (const field of ['deck_name', 'deck', 'topic']) {
+      if (input[field] !== undefined
+        && (typeof input[field] !== 'string' || input[field].length > 120)) {
+        return res.status(400).json({ error: 'Imported deck names must be text no longer than 120 characters.' });
+      }
+    }
     const deckName = normalizeDeckName(input.deck_name || input.deck || input.topic || input.subject) || 'General';
     const metadata = card.metadata;
     const key = `${deckName.toLocaleLowerCase()}|${normalizeCardText(card.front)}|${normalizeCardText(card.back)}`;
@@ -169,13 +185,17 @@ async function importCards(req, res) {
 }
 
 async function saveCards(req, res) {
+  if (req.body.topic !== undefined
+    && (typeof req.body.topic !== 'string' || req.body.topic.length > 120)) {
+    return res.status(400).json({ error: 'The deck name must be text no longer than 120 characters.' });
+  }
+  if (req.body.deck_id !== undefined && !isDatabaseId(req.body.deck_id)) {
+    return res.status(400).json({ error: 'A valid deck ID is required.' });
+  }
   const topic = normalizeDeckName(req.body.topic);
-  const requestedDeckId = typeof req.body.deck_id === 'string' || typeof req.body.deck_id === 'number'
-    ? String(req.body.deck_id)
-    : '';
+  const requestedDeckId = req.body.deck_id === undefined ? '' : String(req.body.deck_id);
   const inputCards = Array.isArray(req.body.cards) ? req.body.cards : [];
   if (!topic && !requestedDeckId) return res.status(400).json({ error: 'Choose a deck for these flashcards.' });
-  if (requestedDeckId && !/^\d+$/.test(requestedDeckId)) return res.status(400).json({ error: 'A valid deck ID is required.' });
   if (!inputCards.length || inputCards.length > 15) {
     return res.status(400).json({ error: 'Select between 1 and 15 cards to save.' });
   }

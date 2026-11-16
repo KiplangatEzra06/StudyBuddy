@@ -17,19 +17,24 @@ Authentication routes handle session login, logout, and status directly. The ass
 ## Supporting modules
 
 - `backend/config/prompts.js` stores AI prompts.
-- `db/pool.js` owns the PostgreSQL pool and query helpers; `db/schema.sql` and `db/migrate.js` define and apply the schema.
+- `db/pool.js` owns the PostgreSQL pool and query helpers; numbered SQL files in `db/migrations/` define the schema, and `db/migrate.js` exposes status, migration, and baseline-adoption commands. `db/schema.sql` is a compatibility pointer.
 - `scripts/hash-password.js` generates a bcrypt password hash.
 - `backend/services/sm2.js` is the canonical spaced-repetition implementation; backend code and tests import it directly.
 - The repository root contains `server.js`, `package.json`, and the root `index.html` static-host redirect. Express serves the actual app shell from `public/index.html`.
 
 ## Development
 
-Install dependencies, configure `.env` from `.env.example`, apply migrations, then start the server:
+Copy `.env.example` to `.env` and set `DATABASE_URL` to a non-production database before migrating. Set the single-admin credentials and production session secret for production. AI provider settings are optional at startup and required only when AI features are used. Check migration status, apply pending migrations, then start the server:
 
 ```bash
 npm install
+npm run migrate:status
 npm run migrate
 npm start
 ```
 
-Run `npm test` for the regression suite. Database integration tests require `TEST_DATABASE_URL` to reference a dedicated test database.
+For an existing, untracked database, verify its complete baseline first and use `npm run migrate:adopt` only when it matches exactly. Adoption records the baseline and does not execute its SQL. Production migration/adoption requires separate explicit authorization.
+
+For remote non-production databases, explicitly forward `--confirm-remote-database`, for example `npm run migrate -- --confirm-remote-database`. See the [database recovery runbook](../docs/architecture/DATABASE_RECOVERY_RUNBOOK.md).
+
+Run `npm test` for unit/request regression tests. Existing database integration tests require `TEST_DATABASE_URL`; migration integration tests are a separate layer via `npm run test:db-migrations` and require `TEST_MIGRATION_DATABASE_URL` to reference a dedicated, disposable, non-production PostgreSQL database using a direct (non-pooled) endpoint. The migration test suite creates and drops only a uniquely named isolated schema and refuses to run in production mode or use the same host/database as `DATABASE_URL` when it is configured. The database name may be the provider's default; verify that the configured database is dedicated to testing before running the suite.

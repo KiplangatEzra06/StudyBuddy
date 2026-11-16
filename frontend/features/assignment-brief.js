@@ -9,6 +9,13 @@ import {
   mimeTypeForBriefFilename,
   createAssignmentBriefsApi
 } from '../services/assignment-briefs-api.js';
+import {
+  decodeUtf8Text,
+  extractDocxText,
+  extractPdfText,
+  MAX_DOCUMENT_TEXT_LENGTH,
+  normalizeExtractedText
+} from '../shared/document-processing.js';
 
 const SCANNED_BRIEF_MESSAGE = 'Scanned PDFs and images need pasted text because OCR is not available.';
 
@@ -116,6 +123,9 @@ function validateSelectedFile(file) {
   if (file.type && file.type !== 'application/octet-stream' && file.type !== mimeType) {
     return { error: 'The file type does not match its filename.' };
   }
+  if (!Number.isSafeInteger(file.size) || file.size < 0) {
+    return { error: 'The selected file has an invalid size.' };
+  }
   return { mimeType };
 }
 
@@ -133,152 +143,22 @@ function selectBriefFile(file) {
   setStatus('assignment-brief-status', '');
 }
 
-function normalizeExtractedText(text) {
-  return String(text || '')
-    .replace(/\r\n?/g, '\n')
-    .replace(/[\uF0B7\u2022\u25AA\u25CF\u25E6]/g, '•')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\uE000-\uF8FF\uFFFD]/g, '')
-    .split('\n')
-    .map(line => line.replace(/[ \t]+/g, ' ').trim())
-    .join('\n')
-    .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n')
-    .trim();
-}
-
-function extractPdfPageText(items) {
-  const lines = [];
-  items.filter(item => typeof item.str === 'string' && item.str.trim()).forEach(item => {
-    const transform = item.transform || [];
-    const x = Number(transform[4]) || 0;
-    const y = Number(transform[5]) || 0;
-    const fontSize = Math.abs(Number(transform[3])) || 10;
-    let line = lines.find(candidate => Math.abs(candidate.y - y) <= Math.max(2, fontSize * 0.22));
-    if (!line) {
-      line = { y, fontSize, items: [] };
-      lines.push(line);
-    }
-    line.items.push({ x, width: Number(item.width) || 0, text: item.str });
-  });
-  lines.sort((a, b) => b.y - a.y);
-  return lines.map((line, index) => {
-    line.items.sort((a, b) => a.x - b.x);
-    let text = '';
-    let previousEnd = null;
-    line.items.forEach(item => {
-      const gap = previousEnd === null ? 0 : item.x - previousEnd;
-      if (text && gap > 1.25) text += ' ';
-      text += item.text;
-      previousEnd = item.x + item.width;
-    });
-    const next = lines[index + 1];
-    const blankLine = next && line.y - next.y > Math.max(line.fontSize, next.fontSize) * 1.65;
-    return `${text.trim()}${blankLine ? '\n' : ''}`;
-  }).join('\n');
-}
-
-async function inflateRaw(bytes) {
-  if (typeof DecompressionStream === 'undefined') {
-    throw new Error('This browser cannot unpack DOCX briefs. Paste the brief text instead.');
-  }
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  const buffer = await new Response(stream).arrayBuffer();
-  return new Uint8Array(buffer);
-}
-
-function readUint16(bytes, offset) {
-  return bytes[offset] | (bytes[offset + 1] << 8);
-}
-
-function readUint32(bytes, offset) {
-  return bytes[offset]
-    | (bytes[offset + 1] << 8)
-    | (bytes[offset + 2] << 16)
-    | (bytes[offset + 3] << 24);
-}
-
-async function extractDocxText(arrayBuffer) {
-  const bytes = new Uint8Array(arrayBuffer);
-  let endOffset = -1;
-  for (let i = bytes.length - 22; i >= 0; i -= 1) {
-    if (bytes[i] === 0x50 && bytes[i + 1] === 0x4b && bytes[i + 2] === 0x05 && bytes[i + 3] === 0x06) {
-      endOffset = i;
-      break;
-    }
-  }
-  if (endOffset < 0) throw new Error('Could not read text from that DOCX file.');
-  const centralOffset = readUint32(bytes, endOffset + 16);
-  const centralCount = readUint16(bytes, endOffset + 10);
-  let offset = centralOffset;
-  let documentEntry = null;
-  for (let index = 0; index < centralCount; index += 1) {
-    if (offset + 46 > bytes.length
-      || bytes[offset] !== 0x50 || bytes[offset + 1] !== 0x4b
-      || bytes[offset + 2] !== 0x01 || bytes[offset + 3] !== 0x02) {
-      break;
-    }
-    const compression = readUint16(bytes, offset + 10);
-    const compressedSize = readUint32(bytes, offset + 20);
-    const nameLength = readUint16(bytes, offset + 28);
-    const extraLength = readUint16(bytes, offset + 30);
-    const commentLength = readUint16(bytes, offset + 32);
-    const localHeaderOffset = readUint32(bytes, offset + 42);
-    const name = new TextDecoder().decode(bytes.subarray(offset + 46, offset + 46 + nameLength));
-    if (name === 'word/document.xml') {
-      documentEntry = { compression, compressedSize, localHeaderOffset };
-      break;
-    }
-    offset += 46 + nameLength + extraLength + commentLength;
-  }
-  if (!documentEntry) throw new Error('Could not read text from that DOCX file.');
-  const local = documentEntry.localHeaderOffset;
-  if (local + 30 > bytes.length
-    || bytes[local] !== 0x50 || bytes[local + 1] !== 0x4b
-    || bytes[local + 2] !== 0x03 || bytes[local + 3] !== 0x04) {
-    throw new Error('Could not read text from that DOCX file.');
-  }
-  const localNameLength = readUint16(bytes, local + 26);
-  const localExtraLength = readUint16(bytes, local + 28);
-  const dataStart = local + 30 + localNameLength + localExtraLength;
-  const payload = bytes.subarray(dataStart, dataStart + documentEntry.compressedSize);
-  const xmlBytes = documentEntry.compression === 0
-    ? payload
-    : documentEntry.compression === 8
-      ? await inflateRaw(payload)
-      : null;
-  if (!xmlBytes) throw new Error('Could not read text from that DOCX file.');
-  const xml = new TextDecoder('utf-8', { fatal: false }).decode(xmlBytes);
-  return normalizeExtractedText(
-    xml
-      .replace(/<w:tab\b[^/]*\/>/g, '\t')
-      .replace(/<w:br\b[^/]*\/>/g, '\n')
-      .replace(/<\/w:p>/g, '\n')
-      .replace(/<[^>]+>/g, '')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&amp;/g, '&')
-      .replace(/&quot;/g, '"')
-      .replace(/&#39;/g, "'")
-  );
-}
-
 async function extractBriefTextFromFile(file, mimeType) {
   if (mimeType.startsWith('image/')) {
     return { text: '', needsPaste: true };
   }
   if (mimeType === 'text/plain') {
-    return { text: normalizeExtractedText(await file.text()), needsPaste: false };
+    const text = normalizeExtractedText(decodeUtf8Text(new Uint8Array(await file.arrayBuffer())));
+    if (text.length > MAX_DOCUMENT_TEXT_LENGTH) {
+      throw new Error(`Extracted text must not exceed ${MAX_DOCUMENT_TEXT_LENGTH} characters.`);
+    }
+    return { text, needsPaste: false };
   }
   if (mimeType === 'application/pdf') {
-    if (!window.pdfjsLib) throw new Error('PDF parser did not load. Check your connection and try again.');
-    const buffer = await file.arrayBuffer();
-    const pdf = await pdfjsLib.getDocument({ data: buffer }).promise;
-    const chunks = [];
-    for (let pageNo = 1; pageNo <= pdf.numPages; pageNo += 1) {
-      const page = await pdf.getPage(pageNo);
-      const content = await page.getTextContent();
-      chunks.push(extractPdfPageText(content.items));
+    const text = normalizeExtractedText(await extractPdfText(new Uint8Array(await file.arrayBuffer())));
+    if (text.length > MAX_DOCUMENT_TEXT_LENGTH) {
+      throw new Error(`Extracted text must not exceed ${MAX_DOCUMENT_TEXT_LENGTH} characters.`);
     }
-    const text = normalizeExtractedText(chunks.join('\n\n'));
     return { text, needsPaste: !text };
   }
   if (mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {

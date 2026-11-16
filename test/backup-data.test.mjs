@@ -7,6 +7,14 @@ import {
   mergeRecords,
   validateBackup
 } from '../frontend/features/backup-data.js';
+import { MAX_BACKUP_IMPORT_BYTES, validateBackupImportFile } from '../frontend/shared/backup-data.js';
+import {
+  downloadJSON,
+  MAX_JSON_IMPORT_BYTES,
+  validateJSONImportFile
+} from '../frontend/shared/files.js';
+import { importAllData } from '../frontend/features/settings.js';
+import { state } from '../frontend/shared/state.js';
 
 test('backup validation supplies optional collections and rejects malformed records', () => {
   const backup = {
@@ -42,6 +50,71 @@ test('backup validation restricts imported local settings', () => {
     data: { documents: [], cards: [], notes: [], quizResults: [], timerSessions: [] },
     localSettings: { 'unexpected-key': 'value' }
   }), /invalid local settings/);
+});
+
+test('JSON and backup imports enforce documented input size ceilings', () => {
+  assert.equal(validateJSONImportFile({ size: MAX_JSON_IMPORT_BYTES }), null);
+  assert.match(validateJSONImportFile({ size: MAX_JSON_IMPORT_BYTES + 1 }), /10 MB or smaller/);
+  assert.match(validateJSONImportFile({ size: Number.NaN }), /valid JSON file/);
+  assert.throws(() => downloadJSON({ text: 'larger than the selected limit' }, 'backup.json', 1), /1 MB or smaller/);
+  assert.doesNotThrow(() => validateBackupImportFile({ size: MAX_BACKUP_IMPORT_BYTES }));
+  assert.throws(() => validateBackupImportFile({ size: MAX_BACKUP_IMPORT_BYTES + 1 }), /64 MB or smaller/);
+});
+
+test('oversized backups are rejected before reading or mutating existing records', async () => {
+  const existingDocuments = state.documents;
+  let fileRead = false;
+  const oversizedFile = {
+    size: MAX_BACKUP_IMPORT_BYTES + 1,
+    async text() {
+      fileRead = true;
+      return '{}';
+    }
+  };
+
+  await assert.rejects(importAllData(oversizedFile), /64 MB or smaller/);
+  assert.equal(fileRead, false);
+  assert.strictEqual(state.documents, existingDocuments);
+});
+
+test('backup validation accepts only bounded document data with safe MIME and filename pairs', () => {
+  const document = {
+    id: 'doc-1',
+    title: 'Document',
+    extractedText: 'Text',
+    fileName: 'notes.pdf',
+    fileType: 'application/pdf',
+    fileSize: 8,
+    fileData: 'data:application/pdf;base64,JVBERi0xLjQ='
+  };
+  const createBackup = record => ({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    data: {
+      documents: [record],
+      cards: [],
+      notes: [],
+      quizResults: [],
+      timerSessions: []
+    }
+  });
+
+  assert.equal(validateBackup(createBackup(document)).documents[0].fileData, document.fileData);
+  assert.throws(() => validateBackup(createBackup({
+    ...document,
+    fileName: 'notes.txt',
+    fileType: 'text/plain',
+    fileData: 'data:text/html;base64,PHNjcmlwdD4='
+  })), /invalid documents record/);
+  assert.throws(() => validateBackup(createBackup({
+    ...document,
+    fileData: 'data:application/pdf;base64,SGVsbG8='
+  })), /invalid documents record/);
+  assert.throws(() => validateBackup(createBackup({
+    ...document,
+    extractedText: 'x'.repeat(2_000_001),
+    fileData: undefined
+  })), /invalid documents record/);
 });
 
 test('backup merge keeps existing records when IDs collide and adds new IDs once', () => {

@@ -4,14 +4,19 @@ const { callAiJson, modelJsonError } = require('../services/ai-content');
 const { databaseFailure } = require('../services/database-errors');
 const { calculateSm2, qualityForScore } = require('../services/sm2');
 const reviewsRepository = require('../repositories/reviews');
+const { isDatabaseId } = require('../middleware/request-validation');
 
 async function getNextReview(req, res) {
-  const requestedLimit = req.query.limit === undefined ? 10 : Number(req.query.limit);
-  const deckId = req.query.deck_id === undefined || req.query.deck_id === '' ? null : String(req.query.deck_id);
-  if (!Number.isInteger(requestedLimit) || requestedLimit < 1) {
+  const requestedLimit = req.query.limit === undefined
+    ? 10
+    : typeof req.query.limit === 'string' && /^\d+$/.test(req.query.limit)
+      ? Number(req.query.limit)
+      : Number.NaN;
+  const deckId = req.query.deck_id === undefined ? null : req.query.deck_id;
+  if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
     return res.status(400).json({ error: 'Review limit must be a positive whole number.' });
   }
-  if (deckId !== null && !/^\d+$/.test(deckId)) {
+  if (deckId !== null && !isDatabaseId(deckId)) {
     return res.status(400).json({ error: 'A valid deck ID is required.' });
   }
   const limit = Math.min(20, requestedLimit);
@@ -27,15 +32,13 @@ async function getNextReview(req, res) {
 }
 
 async function gradeReview(req, res) {
-  const cardId = typeof req.body.card_id === 'string' || typeof req.body.card_id === 'number'
-    ? String(req.body.card_id)
-    : '';
+  const cardId = isDatabaseId(req.body.card_id) ? String(req.body.card_id) : '';
   const userAnswer = typeof req.body.user_answer === 'string' ? req.body.user_answer.trim() : null;
   const responseMs = req.body.response_ms === undefined || req.body.response_ms === null
     ? null
-    : Number(req.body.response_ms);
-  if (!/^\d+$/.test(cardId)) return res.status(400).json({ error: 'A valid card ID is required.' });
-  if (userAnswer === null || userAnswer.length > 4000) {
+    : req.body.response_ms;
+  if (!cardId) return res.status(400).json({ error: 'A valid card ID is required.' });
+  if (typeof req.body.user_answer !== 'string' || req.body.user_answer.length > 4000) {
     return res.status(400).json({ error: 'Answer must be text no longer than 4000 characters.' });
   }
   if (responseMs !== null && (!Number.isInteger(responseMs) || responseMs < 0 || responseMs > 86400000)) {

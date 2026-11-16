@@ -2,11 +2,11 @@
 
 ## Executive summary
 
-The approved direction is PostgreSQL as the authoritative store for server-backed records and IndexedDB for approved offline functionality, local caching, and queued local operations. The current implementation is a transitional hybrid: several important workspace domains are local-only, and a general synchronization queue/protocol was not identified. Do not treat all IndexedDB records as replicas or move them without an approved migration plan.
+The approved target is PostgreSQL/backend authority for all private workspace records, including domains currently stored only in IndexedDB. IndexedDB/localStorage may provide account-scoped caches, drafts, and explicitly designed offline queues, but are never authoritative for private workspace data. The current implementation remains a transitional hybrid and does not yet satisfy the approved multi-user target; migration requires a separately authorized plan.
 
 ## Current PostgreSQL implementation
 
-`db/pool.js` creates a `pg.Pool` using `DATABASE_URL`; startup requires the URL. No ORM was identified. `db/schema.sql` currently creates or updates:
+`db/pool.js` creates a `pg.Pool` using `DATABASE_URL`; startup requires the URL. No ORM was identified. The frozen application baseline defines:
 
 | Table | Current contents / relationship |
 |---|---|
@@ -15,6 +15,8 @@ The approved direction is PostgreSQL as the authoritative store for server-backe
 | `cards` | Card content, schedule/review fields and metadata; `deck_id` references `decks` with cascade delete |
 | `reviews` | Review events referencing cards with cascade delete |
 | `assignment_workspaces` | Composite key `(owner_id, assignment_id)`; JSON assignment snapshot, brief metadata, extracted text/status |
+
+Newly tracked databases also have `studybuddy_schema_migrations`, maintained by the explicit migration runner. Existing databases do not receive this ledger until their baseline is verified and explicitly adopted.
 
 Other observed database facts:
 
@@ -25,14 +27,14 @@ Other observed database facts:
 
 ## Migration and recovery
 
-- `npm run migrate` reads and executes the complete `db/schema.sql`.
-- The schema uses `IF NOT EXISTS`, conditional `ALTER`, and guarded constraints, so rerunning is intended to be idempotent.
-- There are no ordered/versioned migration files or migration ledger.
-- `npm start` does not run migrations; deployment instructions do not establish an automatically verified migration stage.
-- No backup schedule, restore runbook, point-in-time recovery setting, or restore test was verified.
-- The choice of migration framework and production backup approach remains unresolved. Do not change production data during planning.
+- The original `db/schema.sql` is now a compatibility pointer. The authoritative frozen baseline is `db/migrations/0001_initial_schema.sql`; future changes belong in sequential SQL migration files.
+- `db/migration-runner.js` tracks applied versions and SHA-256 checksums in PostgreSQL, uses an advisory lock, applies migrations transactionally where supported, and exposes explicit `status`, `up`, and controlled `adopt` commands. `npm start` does not run migrations.
+- Adoption verifies expected baseline tables, columns/types/nullability, constraints, and indexes before recording the baseline; it does not execute baseline SQL or modify application records.
+- Migration integration coverage is separate from unit tests and requires `TEST_MIGRATION_DATABASE_URL` to reference a dedicated non-production database through a direct (non-pooled) endpoint. It creates and drops only a uniquely named isolated schema; provider-default database names are permitted, but the database must be verified as test-only before execution.
+- The user directed using the available Neon Free-plan six-hour history window for Phase 1. A manual snapshot restored to a separate branch in about 108 seconds, but the restored test database had no application records; application-data recovery and end-to-end RTO remain Unverified. No paid recovery service or schedule was enabled.
+- Production migrations, baseline adoption, restore, deployment, and production database changes remain unauthorized without separate explicit approval.
 
-Risks: schema order/history is difficult to audit; schema changes may be safe to rerun but are not necessarily reversible; recovery capability is unknown without an independently verified backup and restore test.
+Risks: migration-ledger adoption must be verified against each existing schema; transactional rollback does not cover every PostgreSQL operation; recovery capability is unknown until provider plan verification and an isolated restore drill.
 
 ## Current IndexedDB and localStorage implementation
 
@@ -47,9 +49,9 @@ UI preferences use `localStorage`. This is not a normalized domain schema and no
 
 Storage helper behavior is significant: `idbSet`/`idbSetMany` catch failures, log a warning and return `false`; `idbGet` returns `undefined` on failure as well as for a missing key. Callers must inspect save outcomes and, where needed, distinguish unavailable storage from a missing record.
 
-## Ownership matrix
+## Current ownership matrix
 
-| Data | Current store | Current authority / concern |
+| Data | Current store | Current implementation authority / concern |
 |---|---|---|
 | Login sessions | PostgreSQL | Server authoritative |
 | Decks, cards, review scheduling/history | PostgreSQL | Server authoritative for current app flow; records not multi-user scoped |
@@ -81,9 +83,13 @@ Storage helper behavior is significant: `idbSet`/`idbSetMany` catch failures, lo
 
 ## Recommendations and unresolved choices
 
-- Preserve the approved principle: PostgreSQL is authoritative for server-backed records; IndexedDB provides approved offline/local caching and queued operations.
-- Keep current local-only features local until a domain-level migration is approved and tested.
-- Create an explicit ownership/lifecycle contract for every feature, including whether IndexedDB is authoritative, a cache, a queue, or a draft store.
+- Preserve the approved P3-MU requirement: PostgreSQL is authoritative for all private workspace records; IndexedDB provides only account-scoped cache/draft/queue behavior.
+- Do not describe current local-only features as the target architecture. Migrate each private domain through a separately approved, tested implementation plan.
+- Create an explicit ownership/lifecycle contract for every feature, including cache namespace, session verification, account-switch cleanup, pending-request handling, offline queue ownership, and conflict behavior.
 - Decide on versioned migrations and backup/recovery verification before adding production schema expansion.
 - Resolve whether uploaded assignment files must be retrievable, then choose retention/storage accordingly.
 - Define offline queue and conflict behavior only when a specific synchronization feature is approved.
+
+## Approved P3-MU architecture; not implemented
+
+The P3-MU audit confirms that current IndexedDB keys and local preferences are origin-wide. Decisions A/B approve server-authoritative private data and account isolation within one browser profile; per-account key prefixes/logout reset alone are not authorization or protection from local inspection. Implement owner-scoped server resources with IndexedDB as cache. The consolidated target, acceptance plan, security review, source audit, and migration sequence are in `MULTI_USER_ARCHITECTURE_SPEC.md`, `MULTI_USER_TEST_PLAN.md`, `MULTI_USER_SECURITY_REVIEW.md`, `MULTI_USER_EXPANSION_SPEC.md`, and `MULTI_USER_MIGRATION_PLAN.md`. The decisions are approved architecture, not implemented behavior; no schema or storage behavior is changed by this note.

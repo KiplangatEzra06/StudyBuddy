@@ -4,7 +4,7 @@
  *
  * SETUP:
  * 1. npm install
- * 2. Create .env with ADMIN_USERNAME, ADMIN_PASSWORD_HASH, SESSION_SECRET, AI_BASE_URL, AI_API_KEY, AI_MODEL, and DATABASE_URL configured
+ * 2. Create .env with DATABASE_URL; configure production auth settings and AI credentials only when those workflows require them
  * 3. npm start
  */
 
@@ -16,27 +16,17 @@ const { ipKeyGenerator } = require('express-rate-limit');
 const helmet = require('helmet');
 const connectPgSimple = require('connect-pg-simple');
 const path = require('path');
+const { validateEnvironment } = require('../config/environment');
+const { isProduction } = validateEnvironment();
 const { pool } = require('../../db/pool');
 const { requireAuth, requireJsonCsrf } = require('../middleware/request');
+const { requestErrorHandler } = require('../middleware/errors');
+const { validateRequestShape } = require('../middleware/request-validation');
 const { createAuthRouter } = require('../routes/auth');
 const createAssignmentBriefRouter = require('../routes/assignment-briefs');
 const createAiRouter = require('../routes/ai');
 const createCardsRouter = require('../routes/cards');
 const createReviewRouter = require('../routes/review');
-
-const isProduction = process.env.NODE_ENV === 'production';
-const requiredProductionSettings = ['ADMIN_USERNAME', 'ADMIN_PASSWORD_HASH', 'SESSION_SECRET'];
-const missingProductionSettings = requiredProductionSettings.filter(name => !process.env[name]);
-if (isProduction && missingProductionSettings.length) {
-  throw new Error(`Missing required production environment variables: ${missingProductionSettings.join(', ')}`);
-}
-if (isProduction && process.env.SESSION_SECRET.length < 32) {
-  throw new Error('SESSION_SECRET must contain at least 32 characters in production.');
-}
-if (process.env.ADMIN_PASSWORD_HASH
-  && !/^\$2[aby]\$12\$[./A-Za-z0-9]{53}$/.test(process.env.ADMIN_PASSWORD_HASH)) {
-  throw new Error('ADMIN_PASSWORD_HASH must be a valid bcrypt hash using cost 12.');
-}
 
 const app = express();
 
@@ -124,8 +114,11 @@ app.use('/api/assignments', createAssignmentBriefRouter());
 app.use(createAiRouter());
 app.use(createCardsRouter());
 app.use(createReviewRouter());
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
 
-app.get('/health', (req, res) => {
+app.get('/health', validateRequestShape({ body: [], optionalBody: true, query: [] }), (req, res) => {
   res.json({ status: 'ok' });
 });
 
@@ -158,16 +151,6 @@ app.use(express.static(publicDirectory, {
   }
 }));
 
-app.use((error, req, res, next) => {
-  if (error && error.type === 'entity.parse.failed') {
-    return res.status(400).json({ error: 'Malformed JSON request body.' });
-  }
-  if (res.headersSent) {
-    return next(error);
-  }
-  const status = Number.isInteger(error?.status) && error.status >= 400 ? error.status : 500;
-  console.error('Unhandled server error:', error);
-  return res.status(status).json({ error: 'Something went wrong on the server.' });
-});
+app.use(requestErrorHandler);
 
 module.exports = app;

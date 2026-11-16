@@ -1,13 +1,8 @@
 const { Pool } = require('pg');
-
-if (!process.env.DATABASE_URL) {
-  throw new Error(
-    'DATABASE_URL is required. Set it to the Neon pooled PostgreSQL connection string with sslmode=require.'
-  );
-}
+const { validateDatabaseEnvironment } = require('../backend/config/environment');
 
 const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: validateDatabaseEnvironment(),
   max: 5,
   connectionTimeoutMillis: 10000,
   idleTimeoutMillis: 30000

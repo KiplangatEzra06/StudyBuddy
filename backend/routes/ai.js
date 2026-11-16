@@ -7,15 +7,26 @@ const {
   generateFlashcards,
   generateQuiz
 } = require('../controllers/ai');
+const { validateRequestShape } = require('../middleware/request-validation');
 
 function createAiRouter() {
   const router = express.Router();
-  router.get('/api/ai/health', aiHealthCheck);
-  router.post('/api/ai', tutor);
-  router.post('/api/cards/generate', generateTopicCards);
-  router.post('/api/generate-notes', generateNotes);
-  router.post('/api/generate-flashcards', generateFlashcards);
-  router.post('/api/generate-quiz', generateQuiz);
+  router.get('/api/ai/health', validateRequestShape({
+    body: [],
+    optionalBody: true,
+    query: []
+  }), aiHealthCheck);
+  router.post('/api/ai', validateRequestShape({
+    body: ['input', 'history', 'references', 'materials', 'stream'],
+    query: []
+  }), tutor);
+  router.post('/api/cards/generate', validateRequestShape({
+    body: ['notes', 'topic', 'count'],
+    query: []
+  }), generateTopicCards);
+  router.post('/api/generate-notes', validateRequestShape({ body: ['document'], query: [] }), generateNotes);
+  router.post('/api/generate-flashcards', validateRequestShape({ body: ['document'], query: [] }), generateFlashcards);
+  router.post('/api/generate-quiz', validateRequestShape({ body: ['document'], query: [] }), generateQuiz);
   return router;
 }
 

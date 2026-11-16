@@ -1,4 +1,4 @@
-const { ownerIdForUsername } = require('../services/owner-id');
+const { getSessionOwnerId } = require('../services/owner-id');
 
 function requireJsonCsrf(req, res, next) {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) return next();
@@ -21,11 +21,24 @@ function requireJsonCsrf(req, res, next) {
 }
 
 function requireAuth(req, res, next) {
-  if (req.session?.authenticated === true) {
-    req.session.ownerId ||= ownerIdForUsername(process.env.ADMIN_USERNAME);
-    return next();
+  if (req.session?.authenticated !== true) {
+    return res.status(401).json({ error: 'Authentication required.' });
   }
-  return res.status(401).json({ error: 'Authentication required.' });
+
+  const ownerId = getSessionOwnerId(req);
+  if (!ownerId) {
+    req.session.destroy(error => {
+      if (error) {
+        console.error('Could not invalidate authenticated session with a mismatched owner.');
+        return res.status(500).json({ error: 'Could not verify the session. Please sign in again.' });
+      }
+      return res.status(401).json({ error: 'Authentication required.' });
+    });
+    return;
+  }
+
+  req.session.ownerId = ownerId;
+  return next();
 }
 
 module.exports = { requireAuth, requireJsonCsrf };

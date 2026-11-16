@@ -2,9 +2,11 @@ import {
   BACKUP_COLLECTIONS,
   BACKUP_FORMAT,
   BACKUP_LOCAL_SETTINGS,
+  MAX_BACKUP_IMPORT_BYTES,
   BACKUP_VERSION,
   mergeRecords,
-  validateBackup
+  validateBackup,
+  validateBackupImportFile
 } from '../shared/backup-data.js';
 import { state } from '../shared/state.js';
 import { $, setStatus } from '../shared/dom.js';
@@ -49,6 +51,7 @@ export async function saveBackupCollections(collections) {
 }
 
 export async function importAllData(file) {
+  validateBackupImportFile(file);
   const backup = validateBackup(JSON.parse(await file.text()));
   const current = {
     documents: state.documents,
@@ -112,7 +115,7 @@ function exportAllData() {
           .filter(key => localStorage.getItem(key) !== null)
           .map(key => [key, localStorage.getItem(key)]))
       };
-      downloadJSON(backup, 'studybuddy-backup.json');
+      downloadJSON(backup, 'studybuddy-backup.json', MAX_BACKUP_IMPORT_BYTES);
       setStatus('all-data-status', 'Backup exported. Keep the downloaded file somewhere safe.');
     } catch (error) {
       setStatus('all-data-status', error.message || 'Could not export a backup.');

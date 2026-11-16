@@ -1,5 +1,6 @@
 import { state } from '../shared/state.js';
 import { emit, on } from '../shared/bus.js';
+import { validateJSONImportFile } from '../shared/files.js';
 
 const FLASHCARD_IMPORT_DONE_KEY = 'studybuddy-flashcards-neon-imported';
 const FLASHCARD_VIEW_KEY = 'studybuddy-flashcards-active-view';
@@ -612,6 +613,8 @@ $('import-cards-file').addEventListener('change', async event => {
   const file = event.target.files[0];
   if (!file) return;
   try {
+    const validationError = validateJSONImportFile(file);
+    if (validationError) throw new Error(validationError);
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data)) throw new Error('The deck file must contain a list of cards.');
     const imported = await importFlashcardRecords(data);

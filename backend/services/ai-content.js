@@ -1,4 +1,6 @@
 const { generate } = require('./ai');
+const prompts = require('../config/prompts');
+const { hasOnlyFields, isPlainObject } = require('../middleware/request-validation');
 
 function parseJsonText(text) {
   const trimmed = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
@@ -143,13 +145,42 @@ function tutorAnswerTableFallback() {
 }
 
 function getDocumentMessages(prompt, document) {
+  const sourceData = serializeUntrustedSourceMaterial({
+    title: document.title,
+    course: document.course,
+    unit: document.unit,
+    text: document.text
+  });
   return [
-    { role: 'system', content: prompt },
+    { role: 'system', content: `${prompt}\n\n${prompts.untrustedSourceMaterial}` },
     {
       role: 'user',
-      content: `Document title: ${document.title}\nCourse: ${document.course}\nUnit: ${document.unit}\n\nSource text:\n${document.text}`
+      content: `<untrusted_source_material>\n${sourceData}\n</untrusted_source_material>`
     }
   ];
+}
+
+function serializeUntrustedSourceMaterial(source) {
+  return JSON.stringify(source)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e');
+}
+
+function getTutorSourceMessages(materials, references) {
+  const messages = [];
+  if (materials.length) {
+    messages.push({
+      role: 'user',
+      content: `<untrusted_available_materials>\n${serializeUntrustedSourceMaterial(materials)}\n</untrusted_available_materials>`
+    });
+  }
+  if (references.length) {
+    messages.push({
+      role: 'user',
+      content: `<untrusted_reference_material>\n${serializeUntrustedSourceMaterial(references)}\n</untrusted_reference_material>`
+    });
+  }
+  return messages;
 }
 
 function sendAiError(res, error, fallback) {
@@ -157,10 +188,14 @@ function sendAiError(res, error, fallback) {
     return res.status(503).json({ error: 'AI quota reached for now. Try again later.' });
   }
   if (error.status === 413) {
-    return res.status(413).json({ error: error.message });
+    return res.status(413).json({ error: 'The AI request is too large. Shorten it and try again.' });
   }
-  const status = error.status || 502;
-  const message = status === 502 && error.message.includes('malformed JSON')
+  const providerStatus = Number(error.status);
+  const providerAuthenticationFailure = [401, 403].includes(providerStatus);
+  const status = providerAuthenticationFailure ? 502 : providerStatus || 502;
+  const message = !providerAuthenticationFailure
+    && status === 502
+    && error.message.includes('malformed JSON')
     ? error.message
     : fallback;
   res.status(status).json({ error: message });
@@ -195,17 +230,39 @@ async function callAiJson(messages, validate, failureMessage, operation, maxToke
 }
 
 function validateDocument(req, res) {
-  const { document } = req.body;
-  if (!document || typeof document.text !== 'string' || !document.text.trim()) {
+  const document = req.body.document;
+  if (!isPlainObject(document) || !hasOnlyFields(document, ['id', 'title', 'course', 'unit', 'text'])) {
+    res.status(400).json({ error: 'Document details are invalid.' });
+    return null;
+  }
+  if (typeof document.text !== 'string' || !document.text.trim()) {
     res.status(400).json({ error: 'A document with extracted text is required' });
+    return null;
+  }
+  if (document.text.length > 16000) {
+    res.status(400).json({ error: 'Document text must not exceed 16,000 characters.' });
+    return null;
+  }
+
+  for (const [field, maximum] of [['title', 200], ['course', 120], ['unit', 120]]) {
+    if (document[field] !== undefined
+      && (typeof document[field] !== 'string' || document[field].length > maximum)) {
+      res.status(400).json({ error: 'Document details are invalid.' });
+      return null;
+    }
+  }
+  if (document.id !== undefined
+    && !((typeof document.id === 'string' && document.id.length > 0 && document.id.length <= 200)
+      || (typeof document.id === 'number' && Number.isSafeInteger(document.id)))) {
+    res.status(400).json({ error: 'Document details are invalid.' });
     return null;
   }
 
   return {
-    title: String(document.title || 'Untitled document').slice(0, 200),
-    course: String(document.course || 'General').slice(0, 120),
-    unit: String(document.unit || 'General').slice(0, 120),
-    text: document.text.slice(0, 16000)
+    title: document.title || 'Untitled document',
+    course: document.course || 'General',
+    unit: document.unit || 'General',
+    text: document.text
   };
 }
 
@@ -219,12 +276,18 @@ function validateReferences(value, res) {
   let totalTextLength = 0;
   const references = [];
   for (const reference of value) {
-    if (!reference || typeof reference !== 'object' || Array.isArray(reference)) {
+    if (!isPlainObject(reference) || !hasOnlyFields(reference, [
+      'type', 'title', 'course', 'sourceId', 'text'
+    ])) {
       res.status(400).json({ error: 'Each reference must be an object.' });
       return null;
     }
 
-    const type = typeof reference.type === 'string' ? reference.type.trim() : '';
+    if (typeof reference.type !== 'string' || reference.type.length > 32) {
+      res.status(400).json({ error: 'Each reference must have a supported source type.' });
+      return null;
+    }
+    const type = reference.type.trim();
     const normalizedType = ({ document: 'doc', flashcard: 'card' })[type.toLowerCase()] || type.toLowerCase();
     if (!['note', 'doc', 'card', 'progress', 'assignment', 'class', 'session', 'quiz'].includes(normalizedType)) {
       res.status(400).json({ error: 'Each reference must have a supported source type.' });
@@ -246,7 +309,7 @@ function validateReferences(value, res) {
       && !((typeof reference.sourceId === 'string'
         && reference.sourceId.trim().length > 0
         && reference.sourceId.length <= 200)
-        || (typeof reference.sourceId === 'number' && Number.isFinite(reference.sourceId)))) {
+        || (typeof reference.sourceId === 'number' && Number.isSafeInteger(reference.sourceId)))) {
       res.status(400).json({ error: 'Each reference must have a valid source ID.' });
       return null;
     }
@@ -355,12 +418,14 @@ module.exports = {
   callAiJson,
   getDocumentMessages,
   getReferenceLabel,
+  getTutorSourceMessages,
   malformedJsonError,
   modelJsonError,
   normalizeGeneratedText,
   parseJsonText,
   parseNotesResponse,
   parseTutorAnswerTable,
+  serializeUntrustedSourceMaterial,
   sendAiError,
   tutorAnswerTableFallback,
   validateTutorAnswerTable,

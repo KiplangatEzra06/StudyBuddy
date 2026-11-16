@@ -391,7 +391,16 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         input: requestInput,
-        history: tableSubmission ? [] : state.tutorChatHistory.slice(0, -1),
+        history: tableSubmission ? [] : state.tutorChatHistory
+          .slice(0, -1)
+          .filter(message => message
+            && ['user', 'assistant'].includes(message.role)
+            && typeof message.content === 'string')
+          .map(({ role, content, timestamp }) => ({
+            role,
+            content: content.slice(0, 4000),
+            ...(Number.isSafeInteger(timestamp) ? { timestamp } : {})
+          })),
         references,
         stream: true
       }),

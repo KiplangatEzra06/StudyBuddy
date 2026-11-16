@@ -2,6 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
 const request = require('supertest');
+const { getSessionOwnerId, ownerIdForUsername } = require('../backend/services/owner-id');
+const { requireAuth } = require('../backend/middleware/request');
 
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = 'postgres://user:pass@localhost:5432/studybuddy?sslmode=require';
@@ -73,6 +75,119 @@ test('GET /api/health requires an authenticated session', async () => {
 
   assert.equal(response.status, 401);
   assert.equal(response.body.error, 'Authentication required.');
+});
+
+test('a session with a mismatched owner is rejected', () => {
+  const req = {
+    session: {
+      ownerId: 'admin:wrong-owner'
+    }
+  };
+
+  assert.equal(getSessionOwnerId(req), null);
+  assert.equal(req.session.ownerId, 'admin:wrong-owner');
+
+  assert.equal(getSessionOwnerId({}), null);
+});
+
+test('authenticated request owner is derived from the session, not the request body', () => {
+  const req = {
+    body: { ownerId: 'admin:attacker-controlled' },
+    session: { authenticated: true }
+  };
+  const res = {
+    statusCode: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+  let continued = false;
+
+  requireAuth(req, res, () => {
+    continued = true;
+  });
+
+  assert.equal(continued, true);
+  assert.equal(req.session.ownerId, ownerIdForUsername('admin'));
+  assert.equal(req.body.ownerId, 'admin:attacker-controlled');
+});
+
+test('authenticated session with a mismatched owner is destroyed and denied', () => {
+  let destroyed = false;
+  let continued = false;
+  const req = {
+    session: {
+      authenticated: true,
+      ownerId: 'admin:wrong-owner',
+      destroy(callback) {
+        destroyed = true;
+        callback(null);
+      }
+    }
+  };
+  const res = {
+    statusCode: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+
+  requireAuth(req, res, () => {
+    continued = true;
+  });
+
+  assert.equal(destroyed, true);
+  assert.equal(continued, false);
+  assert.equal(res.statusCode, 401);
+  assert.deepEqual(res.body, { error: 'Authentication required.' });
+});
+
+test('session invalidation failure is logged and returned as a server error', () => {
+  const req = {
+    session: {
+      authenticated: true,
+      ownerId: 'admin:wrong-owner',
+      destroy(callback) {
+        callback(new Error('store unavailable'));
+      }
+    }
+  };
+  const res = {
+    statusCode: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    }
+  };
+  const originalError = console.error;
+  const logged = [];
+  console.error = message => logged.push(message);
+
+  try {
+    requireAuth(req, res, () => {
+      assert.fail('mismatched session must not continue');
+    });
+  } finally {
+    console.error = originalError;
+  }
+
+  assert.equal(res.statusCode, 500);
+  assert.deepEqual(res.body, { error: 'Could not verify the session. Please sign in again.' });
+  assert.deepEqual(logged, ['Could not invalidate authenticated session with a mismatched owner.']);
 });
 
 test('POST /api/auth/logout invalidates the current session', async () => {

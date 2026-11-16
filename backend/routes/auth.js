@@ -1,7 +1,8 @@
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const { ownerIdForUsername } = require('../services/owner-id');
+const { configuredOwnerId } = require('../services/owner-id');
+const { validateRequestShape } = require('../middleware/request-validation');
 
 function createAuthRouter({ loginLimiter, isProduction }) {
   const router = express.Router();
@@ -14,9 +15,16 @@ function createAuthRouter({ loginLimiter, isProduction }) {
     return crypto.timingSafeEqual(supplied, configured);
   }
 
-  router.post('/login', loginLimiter, async (req, res) => {
-    const username = typeof req.body?.username === 'string' ? req.body.username : '';
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+  router.post('/login', loginLimiter, validateRequestShape({
+    body: ['username', 'password'],
+    query: []
+  }), async (req, res) => {
+    const username = req.body.username;
+    const password = req.body.password;
+    if (typeof username !== 'string' || !username || username.length > 128
+      || typeof password !== 'string' || !password || password.length > 1024) {
+      return res.status(400).json({ error: 'Username and password are required.' });
+    }
     let passwordMatches = false;
     try {
       passwordMatches = await bcrypt.compare(password, configuredPasswordHash);
@@ -34,7 +42,7 @@ function createAuthRouter({ loginLimiter, isProduction }) {
         return res.status(500).json({ error: 'Could not sign in right now. Please try again.' });
       }
       req.session.authenticated = true;
-      req.session.ownerId = ownerIdForUsername(process.env.ADMIN_USERNAME);
+      req.session.ownerId = configuredOwnerId();
       req.session.save(saveError => {
         if (saveError) {
           console.error('Could not save authenticated session.');
@@ -45,7 +53,7 @@ function createAuthRouter({ loginLimiter, isProduction }) {
     });
   });
 
-  router.post('/logout', (req, res) => {
+  router.post('/logout', validateRequestShape({ body: [], query: [] }), (req, res) => {
     if (!req.session) return res.sendStatus(204);
     req.session.destroy(error => {
       if (error) {
@@ -62,7 +70,7 @@ function createAuthRouter({ loginLimiter, isProduction }) {
     });
   });
 
-  router.get('/me', (req, res) => {
+  router.get('/me', validateRequestShape({ body: [], optionalBody: true, query: [] }), (req, res) => {
     res.json({ authenticated: req.session?.authenticated === true });
   });
 

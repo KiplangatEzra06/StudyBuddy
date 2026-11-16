@@ -270,11 +270,12 @@ function wait(milliseconds, signal) {
 }
 
 function logConfigurationError(error) {
-  const apiKey = process.env.AI_API_KEY;
-  const message = String(error.message || 'Unknown AI provider error');
+  const code = typeof error.code === 'string' && /^[A-Z0-9_]{1,32}$/.test(error.code)
+    ? error.code
+    : undefined;
   console.error('AI provider configuration error', {
     status: Number(error.status) || 0,
-    message: apiKey ? message.split(apiKey).join('[REDACTED]') : message
+    ...(code ? { code } : {})
   });
 }
 
