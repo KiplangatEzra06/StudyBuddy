@@ -455,13 +455,25 @@ async function verifyBaseline(client) {
         pg_get_expr(index_metadata.indpred, index_metadata.indrelid, true) AS predicate,
         index_class.reloptions AS options,
         key_definition.position,
-        pg_get_indexdef(index_metadata.indexrelid, key_definition.position, true) AS key_definition
+        pg_get_indexdef(index_metadata.indexrelid, key_definition.position, true) ||
+          CASE WHEN key_options.is_desc THEN ' DESC' ELSE '' END ||
+          CASE
+            WHEN key_options.is_desc AND NOT key_options.nulls_first THEN ' NULLS LAST'
+            WHEN NOT key_options.is_desc AND key_options.nulls_first THEN ' NULLS FIRST'
+            ELSE ''
+          END AS key_definition
       FROM pg_index AS index_metadata
       JOIN pg_class AS index_class ON index_class.oid = index_metadata.indexrelid
       JOIN pg_class AS table_class ON table_class.oid = index_metadata.indrelid
       JOIN pg_namespace AS namespace ON namespace.oid = table_class.relnamespace
       JOIN pg_am AS access_method ON access_method.oid = index_class.relam
       CROSS JOIN LATERAL generate_series(1, index_metadata.indnatts) AS key_definition(position)
+      -- pg_get_indexdef(column) omits sort direction and NULL ordering.
+      CROSS JOIN LATERAL (
+        SELECT
+          COALESCE((index_metadata.indoption[key_definition.position - 1] & 1) = 1, false) AS is_desc,
+          COALESCE((index_metadata.indoption[key_definition.position - 1] & 2) = 2, false) AS nulls_first
+      ) AS key_options
       WHERE namespace.nspname = current_schema()
       ORDER BY index_class.relname, key_definition.position
     `);

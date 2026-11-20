@@ -160,6 +160,43 @@ function registerMigrationIntegrationSuite() {
       });
 
       await resetSchema();
+      await t.test('baseline verification compares index sort direction and null ordering', async () => {
+        await pool.query(baselineSql);
+        const baselineStatus = await getMigrationStatus(pool, baselineMigrations);
+        assert.equal(baselineStatus.state, 'baseline_untracked');
+        assert.deepEqual(baselineStatus.errors, []);
+
+        await pool.query(`
+          DROP INDEX assignment_workspaces_owner_updated_idx;
+          CREATE INDEX assignment_workspaces_owner_updated_idx
+            ON assignment_workspaces (owner_id, updated_at DESC NULLS FIRST)
+        `);
+        assert.equal((await getMigrationStatus(pool, baselineMigrations)).state, 'baseline_untracked');
+
+        await pool.query(`
+          DROP INDEX assignment_workspaces_owner_updated_idx;
+          CREATE INDEX assignment_workspaces_owner_updated_idx
+            ON assignment_workspaces (owner_id, updated_at ASC)
+        `);
+        let status = await getMigrationStatus(pool, baselineMigrations);
+        assert.equal(status.state, 'inconsistent');
+        assert.ok(status.errors.some(error => error.includes(
+          'index definition differs for assignment_workspaces_owner_updated_idx'
+        )));
+
+        await pool.query(`
+          DROP INDEX assignment_workspaces_owner_updated_idx;
+          CREATE INDEX assignment_workspaces_owner_updated_idx
+            ON assignment_workspaces (owner_id, updated_at DESC NULLS LAST)
+        `);
+        status = await getMigrationStatus(pool, baselineMigrations);
+        assert.equal(status.state, 'inconsistent');
+        assert.ok(status.errors.some(error => error.includes(
+          'index definition differs for assignment_workspaces_owner_updated_idx'
+        )));
+      });
+
+      await resetSchema();
       await t.test('migrations apply in order and a failed migration rolls back its DDL', async () => {
         const migrations = await createTemporaryMigrations({
           '0001_initial.sql': baselineSql,
