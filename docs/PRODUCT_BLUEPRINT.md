@@ -72,17 +72,16 @@ The experience should make transitions between these steps feel natural while ke
 
 The tutor should be adaptive rather than a generic chat box. It should use available context only when relevant and clearly identify the context it used.
 
-### Proposed tutor modes
+### Approved tutor modes
 
 | Mode | Intended behavior |
 |---|---|
-| Learn | Explain concepts progressively and check understanding |
-| Explain | Give a focused explanation of a selected concept or passage |
-| Practice | Generate practice questions and provide feedback |
-| Revise | Summarize and reinforce selected material |
-| Test | Run a structured self-assessment and report results |
+| Explain | Explain concepts clearly and progressively, with relevant examples |
+| Study | Support structured learning, understanding, and revision |
+| Practice | Offer questions, exercises, hints, and feedback |
+| Revise | Reinforce learning, support recall, and identify knowledge gaps |
 
-The modes are a product direction; their availability and completeness must be verified in the application before being described as implemented.
+The selected mode establishes a default teaching approach but does not make the Tutor rigid. Direct explanations and educational worked examples should be provided when appropriate; assessed work should not be completed dishonestly on the learner's behalf.
 
 ### Adaptive learning profile
 

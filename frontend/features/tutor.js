@@ -1,10 +1,47 @@
 import { emit } from '../shared/bus.js';
 import { bindMarkdownCodeButtons, normalizeTutorReply, renderMathInElementSafe } from '../shared/markdown.js';
 import { state } from '../shared/state.js';
+import {
+  buildTutorRequestBody,
+  buildAssessmentTutorInput,
+  DEFAULT_TUTOR_MODE,
+  getTutorConversationMode,
+  getTutorRequestMode,
+  normalizeTutorMode,
+  TUTOR_INPUT_LIMIT
+} from '../shared/tutor-mode.js';
 
 const TUTOR_MATERIAL_KEY = 'studybuddy-tutor-material';
+const MODE_LABELS = Object.freeze({
+  explain: 'Explain',
+  study: 'Study',
+  practice: 'Practice',
+  revise: 'Revise'
+});
 let dependencies;
 const $ = id => document.getElementById(id);
+
+function mapTutorSources(sources, references) {
+  if (!Array.isArray(sources)) return [];
+  return sources.map(source => {
+    if (!source || source.type !== 'user_material') return source;
+    const reference = references.find(item =>
+      item.title.trim().toLocaleLowerCase() === String(source.title || '').trim().toLocaleLowerCase()
+      && String(item.sectionLabel || '').trim().toLocaleLowerCase()
+        === String(source.detail || '').trim().toLocaleLowerCase()
+      && item.sourceId !== undefined
+    );
+    return reference
+      ? {
+        ...source,
+        type: reference.type,
+        sourceId: String(reference.sourceId),
+        location: reference.sectionLabel,
+        available: true
+      }
+      : { ...source, available: false };
+  });
+}
 
 export function renderTutorChatPage() {
   const log = $('chat-log');
@@ -13,7 +50,18 @@ export function renderTutorChatPage() {
   state.tutorChatStreamingMessageElement = null;
   const latestAssistantIndex = state.tutorChatHistory.reduce((latest, message, index) =>
     message.role === 'assistant' && !message.retry ? index : latest, -1);
+  let previousContext = null;
   state.tutorChatHistory.forEach((message, index) => {
+    const contextLabel = typeof message.contextLabel === 'string'
+      ? message.contextLabel
+      : 'Context not recorded for this message.';
+    if (message.role === 'user' && previousContext && previousContext !== contextLabel) {
+      const divider = document.createElement('div');
+      divider.className = 'context-change-divider';
+      divider.setAttribute('role', 'separator');
+      divider.textContent = 'Study context changed';
+      log.appendChild(divider);
+    }
     if (message.role === 'assistant') {
       dependencies.addAssistantMsg(message.content, message.sources || [], log, {
         ...message,
@@ -21,7 +69,23 @@ export function renderTutorChatPage() {
         isLatest: index === latestAssistantIndex
       });
     } else {
-      dependencies.addMsg('user', message.content, log, message);
+      const userMessage = dependencies.addMsg('user', message.content, log, message);
+      const context = document.createElement('span');
+      context.className = 'message-context-label';
+      context.dataset.grounding = message.grounding || (message.grounded === false ? 'general' : 'material');
+      context.textContent = contextLabel;
+      const mode = document.createElement('span');
+      mode.className = 'message-mode-label';
+      mode.textContent = MODE_LABELS[message.mode] || 'Study';
+      context.appendChild(mode);
+      if (message.assessmentTitle) {
+        const assessment = document.createElement('span');
+        assessment.className = 'message-assessment-label';
+        assessment.textContent = ` · Assessment: ${message.assessmentTitle}`;
+        context.appendChild(assessment);
+      }
+      userMessage.prepend(context);
+      previousContext = contextLabel;
     }
   });
   if (!state.tutorChatHistory.length) {
@@ -60,9 +124,26 @@ export function renderTutorChatPage() {
   }
   const title = state.tutorConversations.find(item => item.id === state.activeTutorConversationId)?.title || 'New chat';
   $('tutor-conversation-title').value = title;
+  const activeConversation = state.tutorConversations.find(item => item.id === state.activeTutorConversationId);
+  const modeSelect = $('tutor-mode-select');
+  if (modeSelect) {
+    modeSelect.value = getTutorConversationMode(activeConversation);
+    modeSelect.disabled = state.tutorChatPending;
+    dependencies.syncCustomSelect(modeSelect);
+  }
+  const latestContext = [...state.tutorChatHistory].reverse()
+    .find(message => message.role === 'user' && typeof message.contextLabel === 'string');
+  const activeMode = getTutorConversationMode(activeConversation);
+  const nextContext = $('tutor-use-material').checked
+    ? dependencies.resolveTutorContext($('chat-input').value)
+    : { label: 'General academic knowledge; not grounded in your materials.' };
+  $('tutor-context-status').textContent = `Next question · ${MODE_LABELS[activeMode]} · ${
+    state.tutorChatPending && latestContext ? latestContext.contextLabel : nextContext.label
+  }`;
+  renderAssessmentMode();
   const note = $('chat-log').querySelector('.chat-material-note');
   if (note) note.textContent = $('tutor-use-material').checked
-    ? 'Study material is on. Relevant excerpts may be sent with your question.'
+    ? 'Study material is on. Relevant local excerpts may be sent with your question; server indexing and external-AI restriction controls are unavailable.'
     : 'Study material is off. Your questions are sent without local excerpts.';
   updateTutorConnectionStatus();
   $('chat-jump-latest').classList.toggle('hidden', state.tutorChatAtLatest || state.tutorChatHistory.length === 0);
@@ -153,7 +234,18 @@ export function renderTutorHistory() {
 }
 
 export function createTutorConversation() {
-  const conversation = { id: dependencies.uid(), title: 'New chat', messages: [], createdAt: Date.now(), updatedAt: Date.now() };
+  if (state.tutorAssessmentMode) {
+    void turnOffAssessmentMode();
+    $('tutor-assessment-title').value = '';
+  }
+  const conversation = {
+    id: dependencies.uid(),
+    title: 'New chat',
+    mode: DEFAULT_TUTOR_MODE,
+    messages: [],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  };
   state.tutorConversations.push(conversation);
   state.activeTutorConversationId = conversation.id;
   state.tutorChatHistory = conversation.messages;
@@ -218,7 +310,61 @@ export async function persistTutorConversations() {
       active.title = firstQuestion.trim().replace(/\s+/g, ' ').slice(0, 48) || 'New chat';
     }
   }
-  await dependencies.idbSet('tutorConversations', state.tutorConversations);
+  const savedLocally = await dependencies.idbSet('tutorConversations', state.tutorConversations);
+  setTutorPersistenceStatus(
+    savedLocally ? 'Saved on this device. Confirming with the server…' : 'Local save failed. Server confirmation is still pending.',
+    'pending'
+  );
+  if (active) {
+    try {
+      const response = await dependencies.apiFetch(`/api/tutor/conversations/${encodeURIComponent(active.id)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: active.title,
+          mode: getTutorConversationMode(active),
+          messages: active.messages.map((message, index) => ({
+            id: message.id || `${active.id}-${index + 1}`,
+            role: message.role,
+            content: message.content,
+            mode: message.mode,
+            retryOfMessageId: message.retryOfMessageId,
+            createdAt: Number.isSafeInteger(message.timestamp) ? message.timestamp : message.createdAt
+          }))
+        })
+      });
+      if (!response.ok) {
+        setTutorPersistenceStatus(
+          savedLocally
+            ? `Saved on this device; not confirmed by the server. ${await dependencies.apiErrorMessage(response, 'Server save failed.')}`
+            : 'Could not save locally or confirm the server save.',
+          'error',
+          savedLocally
+        );
+      } else {
+        setTutorPersistenceStatus(
+          savedLocally
+            ? 'Saved on this device and confirmed by the server.'
+            : 'Server save confirmed; local browser storage failed.',
+          'synced'
+        );
+      }
+    } catch {
+      setTutorPersistenceStatus(
+        savedLocally
+          ? 'Saved on this device; not confirmed by the server. Reconnect and retry.'
+          : 'Could not save locally or reach the server.',
+        'error',
+        savedLocally
+      );
+    }
+  } else {
+    setTutorPersistenceStatus(
+      savedLocally ? 'Saved on this device; server save is unavailable.' : 'Could not save this conversation.',
+      'error',
+      false
+    );
+  }
 }
 
 function openReplyDialog(text) {
@@ -272,6 +418,80 @@ export function openStudySource(type, id) {
 
 export function setChatRequestStatus(message = '') {
   $('chat-request-message').textContent = message;
+}
+
+function setTutorPersistenceStatus(message, status = 'pending', retryable = false) {
+  state.tutorPersistenceStatus = status;
+  $('tutor-persistence-status').dataset.state = status;
+  $('tutor-persistence-message').textContent = message;
+  $('tutor-persistence-retry').classList.toggle('hidden', !retryable);
+}
+
+function renderAssessmentMode() {
+  const active = state.tutorAssessmentMode
+    && state.tutorAssessmentMode.conversationId === state.activeTutorConversationId;
+  if (active && state.tutorAssessmentMode.scopeSignature !== currentTutorScopeSignature()) {
+    void turnOffAssessmentMode();
+    $('tutor-assessment-title').value = '';
+    setChatRequestStatus('Assessment mode was turned off because the study context changed.');
+    return;
+  }
+  $('tutor-assessment-toggle').checked = Boolean(active);
+  $('tutor-assessment-title').disabled = Boolean(active);
+  $('tutor-assessment-banner').classList.toggle('hidden', !active);
+  if (active) {
+    $('tutor-assessment-description').textContent = `For "${state.tutorAssessmentMode.title}", guidance starts with hints and asks for your attempt before feedback. This supports you; it does not enforce assessment rules.`;
+  }
+}
+
+function currentTutorScopeSignature() {
+  const passage = state.tutorSelectedPassage;
+  return JSON.stringify({
+    materialEnabled: $('tutor-use-material').checked,
+    scope: $('tutor-study-scope').value,
+    documentId: state.currentPreviewDocId || null,
+    passage: passage
+      ? { sourceId: passage.sourceId || passage.documentId || null, page: passage.page || null }
+      : null,
+    studySet: state.studyDeck?.map(card => String(card.id)) || []
+  });
+}
+
+async function turnOffAssessmentMode() {
+  const session = state.tutorAssessmentMode;
+  state.tutorAssessmentMode = null;
+  renderAssessmentMode();
+  if (!session) return;
+  try {
+    const response = await dependencies.apiFetch('/api/learning-events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType: 'assessment_mode.disabled',
+        occurredAt: Date.now(),
+        entityRefs: {
+          conversationId: session.conversationId,
+          assessmentSessionId: session.id
+        },
+        payload: { assessmentTitle: session.title },
+        idempotencyKey: `assessment-mode-disabled:${session.id}`
+      })
+    });
+    if (!response.ok) {
+      throw new Error(await dependencies.apiErrorMessage(response, 'The switch-off event could not be recorded.'));
+    }
+    setChatRequestStatus('Assessment mode is off. The switch-off was recorded.');
+  } catch (error) {
+    setChatRequestStatus(`Assessment mode is off, but the switch-off could not be recorded. ${error.message || 'Reconnect and try again.'}`);
+  }
+}
+
+export async function endTutorAssessmentIfActive(nextConversationId) {
+  if (state.tutorAssessmentMode
+    && state.tutorAssessmentMode.conversationId !== nextConversationId) {
+    await turnOffAssessmentMode();
+    $('tutor-assessment-title').value = '';
+  }
 }
 
 export async function readTutorStream(response, onUpdate) {
@@ -340,6 +560,10 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
     ? `Check my answers for "${tableSubmission.title}".`
     : (retryQuestion || $('chat-input').value).trim();
   if (!q || state.tutorChatPending) return;
+  if (!tableSubmission && q.length > TUTOR_INPUT_LIMIT) {
+    setChatRequestStatus(`A question must be no longer than ${TUTOR_INPUT_LIMIT} characters.`);
+    return;
+  }
   if (retryTimestamp) {
     const failedIndex = state.tutorChatHistory.findIndex(message => message.timestamp === retryTimestamp && message.retry);
     if (failedIndex >= 0) {
@@ -349,6 +573,35 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
     }
   }
   if (!state.tutorConversations.some(item => item.id === state.activeTutorConversationId)) createTutorConversation();
+  const activeConversation = state.tutorConversations.find(item => item.id === state.activeTutorConversationId);
+  const mode = getTutorRequestMode(activeConversation, options.mode);
+  activeConversation.mode = mode;
+  if (state.tutorAssessmentMode?.conversationId === activeConversation.id
+    && state.tutorAssessmentMode.scopeSignature !== currentTutorScopeSignature()) {
+    await turnOffAssessmentMode();
+    $('tutor-assessment-title').value = '';
+    setChatRequestStatus('Assessment mode was turned off because the study context changed. Review the current scope before continuing.');
+    return;
+  }
+  const assessment = state.tutorAssessmentMode?.conversationId === activeConversation.id
+    ? state.tutorAssessmentMode
+    : null;
+  const selectedContext = !tableSubmission && $('tutor-use-material').checked
+    ? dependencies.resolveTutorContext(q)
+    : null;
+  const references = selectedContext?.references || [];
+  const resolvedContextLabel = tableSubmission
+    ? 'Using the submitted answer table as the active practice context.'
+    : selectedContext?.label || 'Using general knowledge; study material is off.';
+  const contextLabel = !references.length && !tableSubmission
+    ? `General academic knowledge; not grounded in your materials. ${resolvedContextLabel}`
+    : resolvedContextLabel;
+  const materials = references.map((reference, index) => ({
+    id: typeof reference.sourceId !== 'undefined' ? String(reference.sourceId) : `material-${index}`,
+    fileName: reference.title,
+    sectionLabels: [reference.sectionLabel || 'Supplied excerpt'],
+    excerpt: reference.text.slice(0, 1000)
+  }));
   state.tutorChatPending = true;
   state.lastTutorQuestion = q;
   state.tutorChatWakeMessage = '';
@@ -369,16 +622,25 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
       renderTutorChatPage();
     }
   }, 5000);
-  state.tutorChatHistory.push({ role: 'user', content: q, timestamp: Date.now() });
+  state.tutorChatHistory.push({
+    id: dependencies.uid(),
+    conversationId: activeConversation.id,
+    role: 'user',
+    content: q,
+    mode,
+    contextLabel,
+    grounded: Boolean(references.length || tableSubmission),
+    grounding: tableSubmission ? 'learner_context' : references.length ? 'material' : 'general',
+    references,
+    assessmentTitle: assessment?.title || null,
+    timestamp: Date.now()
+  });
   state.tutorChatAtLatest = true;
   await persistTutorConversations();
   renderTutorChatPage();
   renderTutorOverview();
   $('chat-input').focus();
   try {
-    const references = !tableSubmission && $('tutor-use-material').checked
-      ? dependencies.retrieveStudyReferences(q)
-      : [];
     const requestInput = tableSubmission
       ? JSON.stringify({
         title: tableSubmission.title,
@@ -386,24 +648,45 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
         answers: tableSubmission.answers
       })
       : q;
+    const tutorInput = assessment
+      ? buildAssessmentTutorInput(requestInput, assessment.title)
+      : requestInput;
+    const history = tableSubmission ? [] : state.tutorChatHistory
+      .slice(0, -1)
+      .filter(message => message
+        && ['user', 'assistant'].includes(message.role)
+        && typeof message.content === 'string')
+      .map(({ role, content, timestamp }) => ({
+        role,
+        content: content.slice(0, 4000),
+        ...(Number.isSafeInteger(timestamp) ? { timestamp } : {})
+      }));
     const res = await dependencies.apiFetch('/api/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        input: requestInput,
-        history: tableSubmission ? [] : state.tutorChatHistory
-          .slice(0, -1)
-          .filter(message => message
-            && ['user', 'assistant'].includes(message.role)
-            && typeof message.content === 'string')
-          .map(({ role, content, timestamp }) => ({
-            role,
-            content: content.slice(0, 4000),
-            ...(Number.isSafeInteger(timestamp) ? { timestamp } : {})
-          })),
+      body: JSON.stringify(buildTutorRequestBody({
+        input: tutorInput,
+        mode,
+        history,
         references,
-        stream: true
-      }),
+        materials,
+        stream: true,
+        conversationId: activeConversation.id,
+        requestId: dependencies.uid ? dependencies.uid() : `request-${Date.now()}`,
+        contextSnapshot: {
+          scopeType: tableSubmission
+            ? 'assessment'
+            : selectedContext?.type || 'general',
+          scopeSourceId: selectedContext?.sourceId || null,
+          scopeCourse: selectedContext?.course || null,
+          materialIds: materials.map(material => material.id),
+          chunkIds: references.map(reference => typeof reference.sourceId !== 'undefined'
+            ? String(reference.sourceId)
+            : '').filter(Boolean),
+          retryOfMessageId: retryTimestamp ? String(retryTimestamp) : null,
+          assessmentTitle: assessment?.title || null
+        }
+      })),
       signal: state.tutorChatAbortController.signal
     });
     if (!res.ok) {
@@ -431,11 +714,26 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
     }
     const textBlock = normalizeTutorReply(responseText || 'Start with the first step in the table.');
     state.tutorChatHistory.push({
+      id: dependencies.uid(),
+      conversationId: activeConversation.id,
       role: 'assistant',
       content: textBlock,
       answerTable: data.answerTable || null,
-      sources: Array.isArray(data.sources) ? data.sources : [],
+      sources: mapTutorSources(data.sources, references),
       question: q,
+      mode,
+      contextLabel,
+      assessmentTitle: assessment?.title || null,
+      grounded: Boolean(references.length || tableSubmission),
+      grounding: tableSubmission ? 'learner_context' : references.length ? 'material' : 'general',
+      contextSnapshot: {
+        conversationId: activeConversation.id,
+        scopeType: selectedContext?.type || 'general',
+        scopeLabel: contextLabel,
+        materialIds: materials.map(material => material.id),
+        references,
+        assessmentTitle: assessment?.title || null
+      },
       timestamp: Date.now()
     });
     if (state.tutorChatHistory.length > 40) state.tutorChatHistory = state.tutorChatHistory.slice(-40);
@@ -448,9 +746,14 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
     if (stopped) {
       if (state.tutorChatStreamingReply.trim()) {
         state.tutorChatHistory.push({
+          id: dependencies.uid(),
           role: 'assistant',
           content: state.tutorChatStreamingReply,
           question: q,
+          mode,
+          contextLabel,
+          grounded: Boolean(references.length || tableSubmission),
+          grounding: tableSubmission ? 'learner_context' : references.length ? 'material' : 'general',
           timestamp: Date.now()
         });
         await persistTutorConversations();
@@ -472,10 +775,15 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
             ? 'The tutor server is unavailable.'
             : err.message || 'The tutor could not answer. Please try again.';
       state.tutorChatHistory.push({
+        id: dependencies.uid(),
         role: 'assistant',
         content: message,
         retry: q,
         question: q,
+        mode,
+        contextLabel,
+        grounded: Boolean(references.length || tableSubmission),
+        grounding: tableSubmission ? 'learner_context' : references.length ? 'material' : 'general',
         timestamp: Date.now()
       });
       await persistTutorConversations();
@@ -488,6 +796,8 @@ export async function sendChat(retryQuestion = '', retryTimestamp = 0, options =
     state.tutorChatStreamingReply = '';
     state.tutorChatPending = false;
     state.tutorChatAbortController = null;
+    $('tutor-mode-select').disabled = false;
+    dependencies.syncCustomSelect($('tutor-mode-select'));
     $('chat-send').classList.remove('hidden');
     $('chat-stop-btn').classList.add('hidden');
     $('chat-send').disabled = !$('chat-input').value.trim();
@@ -519,25 +829,38 @@ export function renderTutorOverview() {
 }
 
 export function updateTutorConnectionStatus() {
-  $('tutor-connection-chip').textContent = 'Connected';
-  $('tutor-connection-chip').dataset.state = 'connected';
+  const online = navigator.onLine;
+  $('tutor-connection-chip').textContent = online ? 'Online' : 'Offline';
+  $('tutor-connection-chip').dataset.state = online ? 'online' : 'offline';
+  $('tutor-connection-chip').title = online
+    ? 'Browser is online; server save status is shown separately.'
+    : 'Browser is offline; Tutor requests cannot be sent.';
 }
 export async function loadTutorConversations() {
   state.tutorConversations = await dependencies.idbGet('tutorConversations') || [];
-  let migratedTutorTimestamps = false;
+  let migratedTutorMetadata = false;
   state.tutorConversations.forEach(conversation => {
     if (!Array.isArray(conversation.messages)) {
       conversation.messages = [];
-      migratedTutorTimestamps = true;
+      migratedTutorMetadata = true;
+    }
+    const mode = getTutorConversationMode(conversation);
+    if (conversation.mode !== mode) {
+      conversation.mode = mode;
+      migratedTutorMetadata = true;
     }
     const messages = conversation.messages;
     messages.forEach((message, index) => {
+      if (typeof message.id !== 'string') {
+        message.id = dependencies.uid();
+        migratedTutorMetadata = true;
+      }
       if (message.timestamp != null && Number.isFinite(Number(message.timestamp))) return;
       message.timestamp = Math.max(0, Number(conversation.updatedAt) - (messages.length - index) * 60000) || Date.now();
-      migratedTutorTimestamps = true;
+      migratedTutorMetadata = true;
     });
   });
-  if (migratedTutorTimestamps) await dependencies.idbSet('tutorConversations', state.tutorConversations);
+  if (migratedTutorMetadata) await dependencies.idbSet('tutorConversations', state.tutorConversations);
   const savedConversationId = localStorage.getItem('studybuddy-active-conversation');
   state.activeTutorConversationId = state.tutorConversations.some(item => item.id === savedConversationId)
     ? savedConversationId
@@ -550,6 +873,12 @@ export async function loadTutorConversations() {
     state.tutorChatHistory = conversation.messages;
     localStorage.setItem('studybuddy-active-conversation', state.activeTutorConversationId);
     await persistTutorConversations();
+  } else {
+    setTutorPersistenceStatus(
+      'Conversation history is available on this device; server state has not been checked.',
+      'pending',
+      true
+    );
   }
 }
 
@@ -579,6 +908,72 @@ $('settings-tutor-material').addEventListener('change', event => {
   localStorage.setItem(TUTOR_MATERIAL_KEY, String(event.target.checked));
   $('tutor-use-material').checked = event.target.checked;
   renderTutorChatPage();
+});
+$('tutor-mode-select').addEventListener('change', async event => {
+  const conversation = state.tutorConversations.find(item => item.id === state.activeTutorConversationId);
+  if (!conversation) return;
+  conversation.mode = normalizeTutorMode(event.target.value);
+  await persistTutorConversations();
+  renderTutorChatPage();
+});
+window.addEventListener('online', updateTutorConnectionStatus);
+window.addEventListener('offline', updateTutorConnectionStatus);
+$('tutor-assessment-toggle').addEventListener('change', event => {
+  if (!event.target.checked) {
+    void turnOffAssessmentMode();
+    return;
+  }
+  const title = $('tutor-assessment-title').value.trim();
+  if (!title) {
+    event.target.checked = false;
+    setChatRequestStatus('Enter the assessment name before turning on Assessment mode.');
+    $('tutor-assessment-title').focus();
+    return;
+  }
+  state.tutorAssessmentMode = {
+    id: dependencies.uid(),
+    conversationId: state.activeTutorConversationId,
+    title: title.slice(0, 160),
+    scopeSignature: currentTutorScopeSignature()
+  };
+  setChatRequestStatus('Assessment mode is on for this conversation only.');
+  renderAssessmentMode();
+});
+$('tutor-assessment-turn-off').addEventListener('click', () => { void turnOffAssessmentMode(); });
+$('tutor-persistence-retry').addEventListener('click', () => { void persistTutorConversations(); });
+$('doc-preview').addEventListener('mouseup', () => {
+  requestAnimationFrame(() => {
+    if (!window.getSelection()?.toString().trim()) state.tutorSelectedPassage = null;
+  });
+});
+document.addEventListener('selectionchange', () => {
+  const selection = window.getSelection();
+  const preview = $('doc-preview');
+  const documentId = state.currentPreviewDocId;
+  if (!selection || selection.isCollapsed || !preview || !documentId) return;
+  const range = selection.getRangeAt(0);
+  if (!preview.contains(range.commonAncestorContainer)) return;
+  const text = selection.toString().trim();
+  const source = state.documents.find(item => item.id === documentId);
+  if (!text || !source) return;
+  state.tutorSelectedPassage = {
+    sourceType: 'document',
+    documentId,
+    sourceId: documentId,
+    title: source.title,
+    course: source.course || '',
+    page: state.documentPageIndex + 1,
+    text: text.slice(0, 6000)
+  };
+  if (state.tutorAssessmentMode) {
+    void turnOffAssessmentMode();
+    $('tutor-assessment-title').value = '';
+    setChatRequestStatus('Assessment mode was turned off because the selected passage changed.');
+  }
+  $('tutor-context-status').textContent = `Selected passage from "${source.title}" (page ${state.documentPageIndex + 1}) will be used first.`;
+});
+$('doc-preview').addEventListener('keydown', event => {
+  if (event.key === 'Escape') state.tutorSelectedPassage = null;
 });
 $('chat-send').addEventListener('click', () => sendChat());
 $('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } });
@@ -718,6 +1113,7 @@ $('tutor-history-dialog').addEventListener('click', async event => {
   if (openButton) {
     const conversation = state.tutorConversations.find(item => item.id === openButton.dataset.openConversation);
     if (!conversation) return;
+    await endTutorAssessmentIfActive(conversation.id);
     await persistTutorConversations();
     state.activeTutorConversationId = conversation.id;
     state.tutorChatHistory = conversation.messages;
@@ -758,6 +1154,8 @@ $('tutor-history-dialog').addEventListener('click', async event => {
 $('reply-dialog-close').addEventListener('click', () => $('reply-dialog').close());
 $('tutor-study-scope').addEventListener('change', () => {
   $('tutor-study-scope').setAttribute('aria-label', 'Study material scope');
+  state.tutorSelectedPassage = null;
+  renderTutorChatPage();
 });
 document.querySelector('#chat-log').addEventListener('click', event => {
   const source = event.target.closest('.source-open');

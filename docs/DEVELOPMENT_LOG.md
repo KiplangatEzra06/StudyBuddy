@@ -4,6 +4,33 @@
 
 **Purpose:** Maintain a chronological record of implementation, decisions, defects, and releases.
 
+## 2026-11-20 — Phase 1D verification and limited remediation
+
+**Status:** Partially implemented and Unverified. The commit gate is not met; no database migration or commit was performed.
+
+- Rechecked the current `staging` branch and starting HEAD before review. PostgreSQL integration was not run: `TEST_DATABASE_URL` is unset, the configured `TEST_MIGRATION_DATABASE_URL` lacks its required isolated identity binding, and PostgreSQL/Docker tooling is unavailable. No database URL was used.
+- Moved the pure Tutor mode/request helper from `frontend/features/` to `frontend/shared/` to comply with the documented feature-module boundary. Updated the Tutor import, test import, `frontend/README.md`, and `docs/architecture.md`.
+- Reviewed migration `0002_learning_studio_foundation.sql`; added the destructive-review marker required by the migration runner and an append-only DELETE trigger for context snapshots. Updated migration test setup to explicitly approve the destructive-classified migration and compare the complete fresh and adopted schemas. Added a PostgreSQL integration regression test for event and snapshot mutation/deletion; it remains unexecuted because the isolated database is unavailable.
+- Verification: `node --test test/migrations.test.js test/migration-guard.test.js test/tutor-mode.test.mjs` passed 40/40. Final `npm test` passed 103, failed 0, skipped 2 (database route tests skipped because `TEST_DATABASE_URL` is unset; migration integration blocked before connection because the expected test identity is incomplete). `node --check` passed for all changed JavaScript files. Scoped diff checks passed; whole-worktree `git diff --check` still reports trailing spaces on lines 3-5 of the modified `docs/UI_UX_BLUEPRINT.md`.
+- Critical gaps remain: the AI controller trusts client-supplied `externalAiRestricted` metadata and client-provided reference text; Ready material does not require server-verified chunks/anchors; the Tutor write path can persist duplicate messages and does not restore immutable snapshots from server history; required learning-event emitters beyond Tutor question and Assessment-mode disable are absent. These require follow-up implementation and isolated database verification before acceptance.
+- The approved finalized source blueprints were not present. Reviewed `docs/architecture/PHASE_1_IMPLEMENTATION_LOG.md`; it records P1-P5 and P3-MU work but contains no Phase 1B/1C completion report. Manual visual UI/UX acceptance remains reserved for the user.
+- No push, deployment, production migration, or commit was performed.
+
+## 2026-11-19 — Phase 1A specification reconciliation and UI/UX documentation
+
+**Status:** Documentation-only reconciliation completed. No application code, schema, database, migration, deployment or production configuration was changed.
+
+- Reconciled the existing UI/UX blueprint, feature specification and technical roadmap with the supplied finalized November 2026 requirements.
+- Preserved four Tutor modes only: Explain, Study, Practice and Revise. Assignment walkthrough, attempt checking, quiz guidance and flashcard guidance are documented as activity behaviours within those modes.
+- Added Assessment-mode guidance for hint-first help, learner attempts, feedback, a visible banner and logged disabling; confirmed it is task-specific guidance, not enforcement.
+- Added context-priority, scope, external-AI restriction, citation and immutable-context-snapshot requirements.
+- Added the Phase 1 learning-event foundation and common event structure without inventing an unresolved detailed taxonomy.
+- Added material lifecycle, Ready-state, chunk/anchor, embedding metadata, duplicate, retry and external-AI restriction requirements.
+- Preserved PostgreSQL/Neon authority and IndexedDB as cache or limited offline outbox.
+- Added a requirements traceability matrix, documentation conflict report and unresolved-decision register.
+- Source limitation: the Consolidated Draft v2.0, UX v1.2 and individual Blueprint 03/11/12 files were not located in the repository or available workspace. This task does not fabricate or claim review of those missing originals.
+- Existing worktree changes were preserved.
+
 ## 2026-11-16 — Stage 1 staging readiness verification
 
 **Status:** Staging safety preparation completed per project-owner confirmation; PostgreSQL integration and production-wiring checks remain incomplete. No account-schema implementation was started.
@@ -296,3 +323,33 @@ What passed? What failed?
 ## 8. Evidence discipline
 
 A repository test result is not proof that the live deployment works. A screen existing is not proof that its workflow is complete. Mark claims as implemented only when supported by code inspection and an appropriate test. Record unverified behavior explicitly.
+
+### 2026-11-17 — Migration and test isolation remediation
+
+**Goal:**
+
+Address independent-review findings for migration destination binding,
+database integration-test isolation, and migration baseline adoption checks.
+
+**Changes made:**
+- Added exact migration destination matching by PostgreSQL host, port, and database name, with a separate required production identity anchor.
+- Added fail-closed test database identity checks and generated-schema isolation to both PostgreSQL integration suites.
+- Made baseline adoption verification compare defaults, identity generation, complete index definitions and options, constraints, sequence ownership/configuration, and next-value safety.
+- Documented per-target configuration and explicitly skipped/blocked/passed integration-test states.
+- No application schema, account schema, or production configuration changes.
+
+**Verification:**
+- `npm test`: 85 passed, 0 failed, 2 skipped. The route database suite was skipped because `TEST_DATABASE_URL` was unset; the migration integration suite was blocked because its URL was present but its expected identity configuration was incomplete. Both refused before connecting.
+- Focused migration, identity, schema-initialization, and adoption tests: 32 passed, 0 failed.
+- `node --check` passed for all changed JavaScript files; `git diff --check` passed.
+- No PostgreSQL integration test ran because neither target identity was independently verified.
+- No migration, baseline adoption, deployment, or production operation is run.
+
+**Results:**
+
+Local unit and request checks passed. Live staging, test, and production database identities remain unverified in this task.
+
+**Risks / follow-up:**
+- The production identity anchor must be populated from owner-verified configuration independently of the connection URL.
+- `TEST_MIGRATION_DATABASE_URL` is present in the local environment, but the required test identity fields are absent. Do not execute it until the URL's database/project/branch is independently confirmed and its exact identity is configured.
+- Database integration suites remain skipped or blocked unless explicitly configured and verified; passing unit tests do not establish live database compatibility.

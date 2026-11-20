@@ -17,7 +17,8 @@ function createAiRouter() {
     query: []
   }), aiHealthCheck);
   router.post('/api/ai', validateRequestShape({
-    body: ['input', 'history', 'references', 'materials', 'stream'],
+    body: ['input', 'history', 'references', 'materials', 'stream', 'mode',
+      'conversationId', 'requestId', 'contextSnapshot'],
     query: []
   }), tutor);
   router.post('/api/cards/generate', validateRequestShape({

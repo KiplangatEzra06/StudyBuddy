@@ -147,25 +147,100 @@ Acceptance criteria:
 **Purpose:** Provide context-aware learning assistance.
 
 Target modes:
-- **Learn:** progressive explanation and understanding checks.
-- **Explain:** focused clarification of a selected concept.
-- **Practice:** practice questions and feedback.
-- **Revise:** concise reinforcement of selected material.
-- **Test:** structured self-assessment.
+- **Explain:** explain concepts clearly and progressively, with relevant examples.
+- **Study:** support structured learning, understanding, and revision.
+- **Practice:** offer questions, exercises, hints, and feedback without revealing practice answers prematurely.
+- **Revise:** reinforce learning, support recall, and identify knowledge gaps.
 
 Target behavior:
 - Maintain conversation history.
-- Allow the learner to select relevant course, note, or document context.
-- Indicate when context is being used.
+- Let the learner select a mode; Explain, Study, Practice, and Revise are the only modes.
+- Default older conversations and requests without mode metadata to Study.
+- Select context in this order: selected passage, open document, active study set, topic, course, general knowledge.
+- Use only the active context; do not silently retrieve unrelated material, and tell the learner which context is being used.
 - Handle unavailable AI services gracefully.
 - Avoid claiming to have read material that was not successfully provided.
 - Allow users to review generated content before saving it elsewhere.
 
 Acceptance criteria:
 - Conversations persist across sessions.
-- Context is authorized and limited to the selected material.
+- Context is limited to the selected material. This client-side context selection does not add server-side record authorization.
+- The selected mode is validated by the backend and preserved with its conversation.
 - Provider failures do not lose the user's prompt or prior conversation.
 - Structured outputs are validated before being used by other features.
+
+### 10.1 November 2026 Tutor reconciliation
+
+The finalized Tutor implementation contract is:
+
+- Exactly four selectable modes: Explain, Study, Practice and Revise.
+- Assignment walkthrough, checking an attempt, quiz guidance and flashcard guidance are activity behaviours, not modes.
+- Assessment mode is a specific-assessment opt-in state, not a mode. It is hint-first, requests a learner attempt and gives feedback through a visible banner.
+- Switching Assessment mode off must be logged. It is guided assistance, not enforced control.
+- Ordinary explanations, worked examples and direct-answer requests are not universally restricted.
+- Assessed work must not be completed dishonestly on the learner's behalf.
+
+The mode establishes the default teaching approach. Activity context may add assignment, quiz or flashcard behaviour where the selected mode supports it.
+
+### 10.2 Context snapshots and scope
+
+Scope is selected before retrieval in this order:
+
+1. Selected passage
+2. Open document
+3. Active study set
+4. Active topic
+5. Active course
+6. General academic knowledge
+
+The narrowest applicable scope wins. Scope may not be widened without learner approval. General academic knowledge must be visibly labelled as not grounded in learner materials.
+
+Each user/assistant message pair has an immutable context snapshot. Citations reference verified stored material chunks and source spans. Materials marked not for external-AI sending are excluded from provider assembly.
+
+Only relevant retrieved content and the learner's question are sent to the provider.
+
+### 10.3 Learning events
+
+The Phase 1 foundation emits append-only events for:
+
+- Material opened or finished
+- Flashcard reviewed
+- Quiz attempted
+- Tutor question asked
+- Assignment step completed
+- Study session started and ended
+
+The broader consolidated requirements also reference notes created, questions answered, focus sessions finished and tasks completed. These overlap with or refine the UX event set and remain part of the common event vocabulary unless superseded by the finalized consolidated specification.
+
+The minimum common event structure is:
+
+```text
+event_id
+owner_id
+timestamp
+type
+schema_version
+entity references, as applicable
+```
+
+Final subtypes, naming and payload fields remain unresolved. Do not infer mastery from event presence or count alone.
+
+### 10.4 Phase 1 persistence requirements
+
+- PostgreSQL on Neon is authoritative for private workspace records.
+- IndexedDB is a cache or limited offline outbox, never a second source of truth.
+- Conversations and messages are persistent entities.
+- Learning events are append-only.
+- Material chunks and source references support verifiable citations.
+- Every relevant record has user ownership.
+
+Material lifecycle:
+
+`Uploaded -> Processing -> Indexed -> Ready`
+
+Failure states are `Failed`, `Reprocessing` and `Archived`.
+
+Ready requires completed extraction, chunking and embedding plus verified citation anchors. OCR is out of scope for v1.
 
 ## 11. Focus timer and study sessions
 
@@ -244,3 +319,9 @@ For each new or changed feature, document:
 - Acceptance criteria
 - Tests
 - Rollout and migration considerations
+
+## 17. Phase 1A change history
+
+| Date | Change | Rationale |
+|---|---|---|
+| 19 Nov 2026 | Reconciled Tutor modes, activity behaviours, Assessment mode, context snapshots, learning events and material lifecycle | Added the finalized November 2026 decisions to the existing feature specification |

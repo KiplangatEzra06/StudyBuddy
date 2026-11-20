@@ -277,7 +277,7 @@ function validateReferences(value, res) {
   const references = [];
   for (const reference of value) {
     if (!isPlainObject(reference) || !hasOnlyFields(reference, [
-      'type', 'title', 'course', 'sourceId', 'text'
+      'type', 'title', 'course', 'sourceId', 'sectionLabel', 'text', 'externalAiRestricted'
     ])) {
       res.status(400).json({ error: 'Each reference must be an object.' });
       return null;
@@ -285,6 +285,11 @@ function validateReferences(value, res) {
 
     if (typeof reference.type !== 'string' || reference.type.length > 32) {
       res.status(400).json({ error: 'Each reference must have a supported source type.' });
+      return null;
+    }
+    if (reference.externalAiRestricted !== undefined
+      && typeof reference.externalAiRestricted !== 'boolean') {
+      res.status(400).json({ error: 'The external-AI restriction is invalid.' });
       return null;
     }
     const type = reference.type.trim();
@@ -303,6 +308,11 @@ function validateReferences(value, res) {
     if (reference.course !== undefined
       && (typeof reference.course !== 'string' || reference.course.length > 120)) {
       res.status(400).json({ error: 'Each reference must have a valid course.' });
+      return null;
+    }
+    if (reference.sectionLabel !== undefined
+      && (typeof reference.sectionLabel !== 'string' || reference.sectionLabel.length > 120)) {
+      res.status(400).json({ error: 'Each reference must have a valid section label.' });
       return null;
     }
     if (reference.sourceId !== undefined
@@ -330,6 +340,7 @@ function validateReferences(value, res) {
       title: reference.title.trim(),
       ...(reference.course !== undefined ? { course: reference.course.trim() } : {}),
       ...(reference.sourceId !== undefined && normalizedType !== 'progress' ? { sourceId: reference.sourceId } : {}),
+      ...(reference.sectionLabel !== undefined ? { sectionLabel: reference.sectionLabel.trim() } : {}),
       text: reference.text.trim()
     });
   }

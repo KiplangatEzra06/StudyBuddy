@@ -400,6 +400,11 @@
       <p class="panel-title">Documents</p>
       <p class="panel-sub">Upload PDF or TXT files, organize them by course and unit, and use extracted text for AI
         notes, flashcards, and quizzes.</p>
+      <p class="document-lifecycle-notice" role="status">
+        Documents are stored on this device. Server processing states (Uploaded, Processing, Indexed, Ready, Failed,
+        Reprocessing and Archived), verified anchors, archive and server retry are not connected in this interface.
+        A saved local document is not represented as server-indexed or Ready.
+      </p>
       <div class="document-pane-switch" role="group" aria-label="Document workspace">
         <button class="btn btn-sm active" id="document-list-view" type="button" aria-pressed="true">Documents</button>
         <button class="btn btn-sm" id="document-reader-view" type="button" aria-pressed="false">Reader</button>
@@ -425,7 +430,7 @@
           </div>
           <div class="row doc-upload-actions">
             <button class="btn btn-primary" id="upload-doc-btn">Upload document</button>
-            <span class="status" id="doc-status"></span>
+            <span class="status" id="doc-status" role="status" aria-live="polite"></span>
           </div>
           <div class="toolbar">
             <input type="text" id="doc-search" placeholder="Search documents">
@@ -471,10 +476,22 @@
       <div class="tutor-toolbar" role="toolbar" aria-label="Tutor controls">
         <input class="tutor-conversation-title" id="tutor-conversation-title" type="text" maxlength="80" aria-label="Conversation title">
         <span class="tutor-connection-chip" id="tutor-connection-chip" role="status">Connected</span>
+        <label class="tutor-mode-control"><span>Mode</span>
+          <select id="tutor-mode-select" aria-label="Tutor learning mode">
+            <option value="explain">Explain</option>
+            <option value="study" selected>Study</option>
+            <option value="practice">Practice</option>
+            <option value="revise">Revise</option>
+          </select>
+        </label>
         <label class="tutor-material-toggle"><span>Study material</span><input type="checkbox" id="tutor-use-material" checked></label>
         <select id="tutor-study-scope" aria-label="Study material scope">
-          <option value="all">All material</option>
+          <option value="current">Current context (priority)</option>
         </select>
+        <div class="tutor-assessment-control">
+          <label><input type="checkbox" id="tutor-assessment-toggle" aria-controls="tutor-assessment-banner"> Assessment mode</label>
+          <input type="text" id="tutor-assessment-title" maxlength="160" placeholder="Assessment name" aria-label="Assessment name" autocomplete="off">
+        </div>
         <button type="button" class="btn btn-sm tutor-overview-open" id="tutor-overview-open" aria-controls="tutor-aside" aria-expanded="false">Overview</button>
         <button type="button" class="btn btn-sm" id="tutor-history-open">History</button>
         <details class="tutor-menu" id="tutor-menu">
@@ -486,6 +503,16 @@
             <button type="button" role="menuitem" id="clear-chat-btn">Clear history</button>
           </div>
         </details>
+      </div>
+      <section class="tutor-assessment-banner hidden" id="tutor-assessment-banner" role="status" aria-live="polite">
+        <div><strong>Assessment mode is on</strong><span id="tutor-assessment-description"></span></div>
+        <button type="button" class="btn btn-sm" id="tutor-assessment-turn-off">Turn off</button>
+      </section>
+      <div class="tutor-persistence-row">
+        <p class="tutor-persistence-status" id="tutor-persistence-status" role="status" aria-live="polite">
+          <span id="tutor-persistence-message">Conversation is saved on this device; server confirmation is pending.</span>
+          <button type="button" class="text-btn hidden" id="tutor-persistence-retry">Retry server save</button>
+        </p>
       </div>
       <div class="tutor-workspace">
         <div class="tutor-chat-column">
@@ -508,8 +535,14 @@
           <div class="chat-request-status tutor-live-status" id="chat-request-status" role="status" aria-live="polite">
             <span id="chat-request-message"></span>
           </div>
+          <p class="tutor-context-status" id="tutor-context-status" role="status" aria-live="polite">
+            Context priority: selected passage, open document, study set, selected material, then topic or general knowledge.
+          </p>
+          <p class="tutor-material-boundary" id="tutor-material-boundary">
+            Local materials are not server-indexed. When study material is on, relevant excerpts may be sent to the configured AI provider.
+          </p>
           <div class="chat-input-row">
-            <textarea id="chat-input" placeholder="Ask about your notes, documents or any topic..." rows="1" maxlength="12000" aria-label="Tutor question"></textarea>
+            <textarea id="chat-input" placeholder="Ask about your notes, documents or any topic..." rows="1" maxlength="4000" aria-label="Tutor question"></textarea>
             <button class="btn btn-danger hidden" id="chat-stop-btn" type="button">Stop</button>
             <button class="btn btn-primary" id="chat-send" type="button" disabled>Send</button>
           </div>

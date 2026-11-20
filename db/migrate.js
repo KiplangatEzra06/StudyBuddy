@@ -6,7 +6,16 @@ if (!migrationPermission.ok) {
   process.exit(1);
 }
 
-const { pool } = require('./pool');
+const { Pool } = require('pg');
+const pool = new Pool({
+  ...migrationPermission.connectionConfig,
+  max: 5,
+  connectionTimeoutMillis: 10000,
+  idleTimeoutMillis: 30000
+});
+pool.on('error', error => {
+  console.error('Unexpected idle PostgreSQL client error', { code: error.code || 'unknown' });
+});
 const {
   loadMigrations,
   getMigrationStatus,
@@ -26,12 +35,11 @@ async function migrate(command, target) {
   }
 
   const args = process.argv.slice(3);
-  const databaseUrl = new URL(process.env.DATABASE_URL);
-  const isLocalDatabase = ['localhost', '127.0.0.1', '::1'].includes(databaseUrl.hostname);
+  const isLocalDatabase = migrationPermission.target === 'local';
   if (!isLocalDatabase && !args.includes('--confirm-remote-database')) {
     throw new Error('Remote database changes require the explicit --confirm-remote-database flag after verifying the target.');
   }
-  if (process.env.NODE_ENV === 'production' && !args.includes('--confirm-production')) {
+  if (migrationPermission.target === 'production' && !args.includes('--confirm-production')) {
     throw new Error('Production migration/adoption is blocked without --confirm-production and separate explicit authorization.');
   }
 

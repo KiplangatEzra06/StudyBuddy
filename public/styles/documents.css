@@ -8,6 +8,28 @@
       margin-bottom: 12px;
     }
 
+    .document-lifecycle-notice {
+      max-width: 90ch;
+      margin: 0 0 14px;
+      padding: 9px 11px;
+      border-left: 3px solid var(--pen-violet);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      background: var(--color-surface-soft);
+      color: var(--color-text-muted);
+      font-size: 12px;
+      line-height: 1.5;
+    }
+
+    .document-local-status {
+      display: inline-flex;
+      margin-top: 6px;
+      padding: 3px 7px;
+      border: 1px dashed var(--color-border);
+      border-radius: var(--radius-pill);
+      color: var(--color-text-muted);
+      font-size: 10px;
+    }
+
     .doc-select {
       flex: 1;
       min-width: 180px;

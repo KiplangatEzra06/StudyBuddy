@@ -1,6 +1,8 @@
 # StudyBuddy UI/UX Blueprint
 
-**Version:** 0.1  
+**Version:** 1.2 reconciliation update  
+**Planning baseline:** 14 November 2026  
+**Last reconciled:** 19 November 2026  
 **Target transformation:** December 2026  
 **Direction:** Reimagine the complete experience
 
@@ -174,3 +176,161 @@ A redesigned screen is ready when:
 ## 9. Design decision log
 
 Record each significant change with date, problem, chosen direction, alternatives, impact on existing workflows, and implementation status. Do not treat a visual preference as validated user need without evidence.
+
+## 10. November 2026 Tutor and Learning Studio reconciliation
+
+This section reconciles the UI/UX blueprint with the approved Tutor, connected-learning, persistence and accessibility decisions for Phase 1. It does not replace the product or architecture specifications.
+
+### 10.1 Tutor modes
+
+The Tutor has exactly four selectable modes:
+
+| Mode | Interaction |
+|---|---|
+| Explain | Clear, progressive explanations and relevant examples; complete worked examples may be shown when educationally appropriate |
+| Study | Structured exploration, concept connections and continuity with the active study context |
+| Practice | Relevant questions and exercises, hints, attempted-answer feedback and progressive difficulty |
+| Revise | Recall prompts, summaries and reinforcement based on available material and interaction context |
+
+Assignment walkthrough, check-my-attempt, quiz guidance and flashcard guidance are activity-specific behaviours within these modes. They are not selectable modes.
+
+- Assignment context plus Explain or Study supports a guided walkthrough.
+- Assignment context plus Practice supports hints and feedback on an attempted answer.
+- Quiz context uses Practice or Revise for questions, review and recall.
+- Flashcard context uses Practice or Revise for review prompts and recall support.
+- The selected mode remains active across subsequent messages and retries unless the learner changes it.
+- Existing conversations without mode metadata use Study.
+
+### 10.2 Assessment integrity and Assessment mode
+
+Ordinary tutoring is adaptive:
+
+- Conceptual questions receive direct explanations.
+- Worked-example requests receive complete examples when educationally appropriate.
+- Practice questions may allow attempts before solutions are revealed.
+- Learner attempts receive constructive feedback.
+- The system must not complete assessed work dishonestly on the learner's behalf.
+
+Assessment mode is a learner-enabled, task-specific guided-assistance state, not a fifth Tutor mode and not enforcement.
+
+When enabled for a specific assessment:
+
+1. A visible banner identifies the assessment and explains that Assessment mode is on.
+2. Guidance starts with hints rather than the final answer.
+3. The Tutor requests a learner attempt.
+4. Feedback explains the attempt and suggests the next step.
+5. Switching Assessment mode off is logged as an assessment-state event.
+
+The UI must distinguish hints, requested attempts and feedback from ordinary direct answers. Assessment mode must not silently persist to another assessment or conversation.
+
+### 10.3 Tutor context and citations
+
+Determine scope before retrieval. Apply this hierarchy; the narrowest applicable scope wins:
+
+1. Selected passage
+2. Open document
+3. Active study set
+4. Active topic
+5. Active course
+6. General academic knowledge
+
+Rules:
+
+- Do not widen scope silently or merge unrelated materials.
+- A context scope indicator is always visible above or beside the chat.
+- If no student material applies, label the answer "General academic knowledge; not grounded in your materials."
+- Materials marked "Do not send to external AI" are excluded before provider assembly.
+- Send only the relevant retrieved content and learner question to the chat provider.
+- Source labels must resolve to stored material chunks and character/page anchors.
+- Never invent or imply a citation.
+- A context change starts a visible divider in the conversation.
+
+### 10.4 Tutor conversation behavior
+
+The Tutor is a connected Learning Studio surface, not an isolated chatbot.
+
+- The contextual Tutor panel and Learning Studio share one conversation store.
+- Conversations and messages persist across navigation and supported sessions.
+- Every message stores an immutable context snapshot.
+- A stored conversation may be continued with the current context or by restoring the context captured for that conversation.
+- Opening an older conversation does not silently replace the active scope.
+- Panel collapse preserves state and reopening returns to the selected conversation.
+- Changing conversation or context must not lose a pending message, draft or retry.
+
+Required states:
+
+| State | Requirement |
+|---|---|
+| Empty | Explain a useful starting action and sample prompts |
+| Loading | Show provider progress and preserve the draft |
+| Streaming | Preserve partial output and a visible Stop action |
+| Error | Preserve the prompt and offer retry; identify safe provider/service failure |
+| Offline | Explain that the request is queued or unavailable and preserve unsent content |
+| Processing material | Show extraction/indexing status and disable unsupported grounding |
+| No relevant context | Use general knowledge only and label the response as ungrounded |
+
+### 10.5 Learning Studio integration
+
+The desktop layout retains three regions: navigation, primary workspace and contextual assistance. Tablet uses a drawer/overlay. Mobile uses one workspace at a time.
+
+- Material, course and study-set relationships remain explicit.
+- Answers may create notes, but any created note retains source provenance.
+- Tutor interactions append learning events rather than silently establishing mastery.
+- A context snapshot and source list remain reviewable with the message.
+- Notes created from Tutor answers must retain the source conversation, message, material and chunk references where available.
+
+### 10.6 Material lifecycle and status
+
+The documented lifecycle is:
+
+`Uploaded -> Processing -> Indexed -> Ready`
+
+Also support `Failed`, `Reprocessing` and `Archived`.
+
+Ready requires:
+
+- text extraction completed;
+- chunking completed;
+- embedding completed;
+- citation anchors verified.
+
+The UI must expose processing progress or a bounded status, meaningful failure reason and Retry for Failed/Reprocessing states. Archived materials are not available for new retrieval and may remain viewable for history.
+
+### 10.7 Responsive and accessible requirements
+
+Preserve the purple/lavender visual identity and calm focused hierarchy. Target WCAG 2.2 AA:
+
+- visible keyboard focus;
+- semantic labels for mode, context, Assessment state and source controls;
+- keyboard access to all actions;
+- managed dialog/focus behavior;
+- reduced motion support;
+- no status communicated only by color;
+- readable mobile input and action targets;
+- consistent loading, empty, processing, error and offline patterns.
+
+## 11. Phase 1 UX acceptance criteria
+
+| ID | Demonstrable criterion | Test |
+|---|---|---|
+| UX-01 | Exactly Explain, Study, Practice and Revise are selectable | DOM/configuration test plus backend rejection test |
+| UX-02 | Mode remains active across messages and retries | Browser state test and mock API request test |
+| UX-03 | Legacy conversations default to Study | Conversation migration/unit test |
+| UX-04 | Context scope indicator follows the approved hierarchy | Browser context-resolution test |
+| UX-05 | Narrowest scope wins and scope does not widen without approval | Retrieval policy test with multi-source fixtures |
+| UX-06 | General knowledge is visibly labelled when material grounding is absent | UI response rendering test |
+| UX-07 | Assessment banner appears and hints are presented first | Browser interaction test |
+| UX-08 | Switching Assessment mode off is visible and logged | State plus append-only event test |
+| UX-09 | Context-change divider appears between snapshots | Conversation rendering test |
+| UX-10 | Panel collapse/reopen preserves conversation and draft | Browser state test |
+| UX-11 | Older conversations offer current-context and restored-context choices | Navigation test |
+| UX-12 | Source links resolve to verified stored chunks | Retrieval and citation integration test |
+| UX-13 | Desktop, tablet and mobile layouts preserve critical workflows | Responsive browser tests |
+| UX-14 | Loading, empty, error, offline and processing states are accessible | Component/UI test |
+| UX-15 | Notes created from answers preserve source provenance | Note creation integration test |
+
+## 12. Change history
+
+| Date | Change | Rationale |
+|---|---|---|
+| 19 Nov 2026 | Reconciled UI/UX blueprint with four Tutor modes, Assessment mode, context hierarchy, shared conversations, learning events, material lifecycle and responsive/accessibility requirements | Finalized November 2026 decisions and implementation traceability |

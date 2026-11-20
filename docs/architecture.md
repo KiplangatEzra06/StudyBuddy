@@ -40,7 +40,7 @@ Frontend responsibilities are organized into `app/`, `features/`, `services/`, a
 - `frontend/app/` contains the entrypoint, bootstrap, authentication flow, and page navigation. The bootstrap loads data into shared state, initializes modules, and coordinates whole-app rendering.
 - `frontend/features/` contains the UI and interaction modules: assignment briefs, assignments, calendar, classes, dashboard, documents, flashcards, learning/review, notes, progress, quiz, settings, timer, and Tutor. Tutor source indexing and Tutor Markdown rendering live in `tutor-sources.js` and `tutor-markdown.js`.
 - `frontend/services/` provides the authenticated API client, IndexedDB access, and assignment-brief API adapter.
-- `frontend/shared/` contains shared state, the cross-feature event bus, and reusable data, DOM, formatting, file, Markdown, select, pagination, constants, and undo helpers.
+- `frontend/shared/` contains shared state, the cross-feature event bus, and reusable data, DOM, formatting, file, Markdown, select, pagination, constants, undo, and Tutor mode/request helpers.
 
 Features communicate through the shared event bus or callbacks supplied by the bootstrap; feature modules do not import other feature modules. `features/backup-data.js` and `features/calendar-data.js` are compatibility wrappers around the corresponding shared modules.
 

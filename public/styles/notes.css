@@ -1,3 +1,24 @@
+    .note-tutor-provenance {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin: 0 0 12px;
+      padding: 9px 11px;
+      border-left: 3px solid var(--color-accent);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      background: var(--color-accent-soft);
+      color: var(--color-text-muted);
+      font-size: 12px;
+    }
+
+    .note-tutor-provenance > strong {
+      color: var(--color-accent);
+    }
+
+    .note-tutor-provenance .text-btn {
+      min-height: 28px;
+    }
 
 
     .note-card .body {

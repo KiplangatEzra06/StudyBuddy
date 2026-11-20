@@ -1,8 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 const bcrypt = require('bcryptjs');
+const { Pool: PostgreSqlPool } = require('pg');
+require('dotenv').config();
+const {
+  assertIsolatedTestDatabase,
+  cleanupTestDatabase,
+  databaseUrlWithSearchPath
+} = require('./helpers/database-target');
 
 const COVERED_ENDPOINTS = [
   'GET /api/decks',
@@ -26,25 +31,48 @@ const COVERED_ENDPOINTS = [
 ];
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
+let testDatabaseConnection;
 
 if (!testDatabaseUrl) {
   test('deck, card, and review database integration', {
-    skip: 'TEST_DATABASE_URL is not set; skipping database integration tests. Set TEST_DATABASE_URL to a dedicated PostgreSQL database (different from DATABASE_URL) to run them.'
+    skip: 'SKIPPED: TEST_DATABASE_URL is unset; configure and independently verify an isolated test database to run database route tests.'
   }, () => {});
 } else {
-  const shellDatabaseUrl = process.env.DATABASE_URL;
-  require('dotenv').config();
-  const configuredDatabaseUrl = shellDatabaseUrl || process.env.DATABASE_URL;
-  if (configuredDatabaseUrl && configuredDatabaseUrl === testDatabaseUrl) {
-    throw new Error('Refusing to run database integration tests because TEST_DATABASE_URL equals DATABASE_URL.');
+  let blockedReason = '';
+  try {
+    testDatabaseConnection = assertIsolatedTestDatabase({
+      connectionString: testDatabaseUrl,
+      identityPrefix: 'TEST_DATABASE'
+    });
+  } catch (error) {
+    blockedReason = error.message;
+  }
+  if (!blockedReason && new URL(testDatabaseUrl).hostname.includes('-pooler')) {
+    blockedReason = 'BLOCKED: Database route integration tests require a direct PostgreSQL endpoint for isolated schema setup.';
+  }
+  if (!blockedReason && process.env.NODE_ENV === 'production') {
+    blockedReason = 'BLOCKED: Database route integration tests cannot run with NODE_ENV=production.';
   }
 
+  if (blockedReason) {
+    test('deck, card, and review database integration', { skip: blockedReason }, () => {});
+  } else registerDatabaseRouteIntegrationSuite();
+}
+
+function registerDatabaseRouteIntegrationSuite() {
+  const testSchema = `sb_route_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
+  const quotedTestSchema = `"${testSchema}"`;
+  const adminPool = new PostgreSqlPool({
+    ...testDatabaseConnection.connectionConfig,
+    max: 1
+  });
   process.env.NODE_ENV = 'test';
-  process.env.DATABASE_URL = testDatabaseUrl;
+  process.env.DATABASE_URL = databaseUrlWithSearchPath(testDatabaseUrl, testSchema);
   process.env.ADMIN_USERNAME = 'admin';
   process.env.ADMIN_PASSWORD_HASH = bcrypt.hashSync('secret-password', 12);
   process.env.SESSION_SECRET = 'test-session-secret-that-is-at-least-32-chars';
 
+  const { loadMigrations, runMigrations } = require('../db/migration-runner');
   const request = require('supertest');
   const { pool, query } = require('../db/pool');
   const app = require('../server');
@@ -71,6 +99,7 @@ if (!testDatabaseUrl) {
 
   let agent;
   let ready = false;
+  let testSchemaCreated = false;
   let sequence = 0;
 
   function uniqueName(label) {
@@ -131,8 +160,9 @@ if (!testDatabaseUrl) {
 
   test.describe('deck, card, and review database routes', { concurrency: false }, () => {
     test.before(async () => {
-      const schema = fs.readFileSync(path.join(__dirname, '../db/schema.sql'), 'utf8');
-      await query(schema, [], 'test schema');
+      await adminPool.query(`CREATE SCHEMA ${quotedTestSchema}`);
+      testSchemaCreated = true;
+      await runMigrations(pool, loadMigrations(), { allowDestructive: true });
       ready = true;
 
       agent = request.agent(app);
@@ -145,14 +175,33 @@ if (!testDatabaseUrl) {
     });
 
     test.after(async () => {
-      try {
-        if (ready) {
+      const cleanupErrors = [];
+      if (ready) {
+        try {
           await query(`DELETE FROM decks WHERE name LIKE 'itest-%'`, [], 'test cleanup');
-          await query(`DELETE FROM assignment_workspaces WHERE assignment_id LIKE 'itest-%'`, [], 'test assignment cleanup');
+        } catch {
+          cleanupErrors.push(new Error('Deleting route-test deck data failed.'));
         }
-      } finally {
-        console.log(['Covered endpoints:', ...COVERED_ENDPOINTS.map(endpoint => `- ${endpoint}`)].join('\n'));
-        await pool.end();
+        try {
+          await query(`DELETE FROM assignment_workspaces WHERE assignment_id LIKE 'itest-%'`, [], 'test assignment cleanup');
+        } catch {
+          cleanupErrors.push(new Error('Deleting route-test assignment data failed.'));
+        }
+      }
+      try {
+        await cleanupTestDatabase({
+          applicationPool: pool,
+          adminPool,
+          schemaName: testSchema,
+          schemaCreated: testSchemaCreated
+        });
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+      console.log(['Covered endpoints:', ...COVERED_ENDPOINTS.map(endpoint => `- ${endpoint}`)].join('\n'));
+      if (cleanupErrors.length === 1) throw cleanupErrors[0];
+      if (cleanupErrors.length > 1) {
+        throw new AggregateError(cleanupErrors, 'Database route test cleanup failed.');
       }
     });
 

@@ -90,8 +90,12 @@ export async function addDocument() {
     $('upload-file-name').textContent = '';
     $('upload-file-name').classList.add('hidden');
     state.showOriginalDocumentText = false;
-    setStatus('doc-status', 'Document saved.');
-    await idbSet('documents', state.documents);
+    setStatus('doc-status', 'Document saved on this device. Server processing and indexing are not available.');
+    if (!await idbSet('documents', state.documents)) {
+      state.documents = state.documents.filter(item => item.id !== doc.id);
+      setStatus('doc-status', 'Could not save the document in browser storage. Please retry the upload.');
+      return;
+    }
     emit('documents:changed');
     previewDocument(doc.id);
   } catch (err) {
@@ -135,6 +139,7 @@ export function renderDocuments() {
             ${doc.favorite ? '<span class="pill good">favorite</span>' : ''}
             <span class="pill">${new Date(doc.uploadedAt).toLocaleDateString()}</span>
           </div>
+          <span class="document-local-status">On this device · not server-indexed</span>
           <div class="document-progress-label"><span>Reading progress</span><strong>${doc.readingProgress || 0}%</strong></div>
           <div class="progress-line" role="progressbar" aria-valuenow="${doc.readingProgress || 0}" aria-valuemin="0" aria-valuemax="100"><span style="width:${doc.readingProgress || 0}%"></span></div>
           </div>
@@ -165,7 +170,10 @@ export function renderDocuments() {
         : [{ key: 'document', label: 'Delete document' }]
     });
     if (!choice) return;
-    if (state.currentPreviewDocId === doc.id) state.currentPreviewDocId = null;
+    if (state.currentPreviewDocId === doc.id) {
+      state.currentPreviewDocId = null;
+      state.tutorSelectedPassage = null;
+    }
     const changes = [{ collection: 'documents', ids: [doc.id] }];
     if (choice === 'all') changes.push({ collection: 'cards', ids: linked.map(card => card.id) });
     await softDeleteRecords(changes, 'Document deleted.');
@@ -230,6 +238,7 @@ export function splitDocumentPages(text, container) {
 export function renderDocumentPage() {
   const container = $('doc-preview');
   if (!container) return;
+  state.tutorSelectedPassage = null;
   state.documentTextPages = splitDocumentPages(container.dataset.fullText || container.textContent, container);
   state.documentPageIndex = Math.max(0, Math.min(state.documentPageIndex, state.documentTextPages.length - 1));
   container.textContent = state.documentTextPages[state.documentPageIndex];
@@ -249,6 +258,7 @@ export function renderDocumentPage() {
 export function previewDocument(id) {
   const doc = state.documents.find(d => d.id === id);
   if (!doc) return;
+  if (state.currentPreviewDocId !== id) state.tutorSelectedPassage = null;
   state.currentPreviewDocId = id;
   doc.lastOpened = Date.now();
   $('active-doc-select').value = id;

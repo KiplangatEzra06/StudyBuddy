@@ -652,7 +652,7 @@ export function renderNoteDetail() {
   const note = notes.find(item => item.id === selectedNoteId);
   const detail = $('note-detail');
   const actionAttributes = ['data-note-edit', 'data-note-pin', 'data-note-cards', 'data-note-quiz',
-    'data-note-tutor', 'data-note-export', 'data-note-json', 'data-note-delete'];
+    'data-note-tutor', 'data-note-export', 'data-note-json', 'data-note-delete', 'data-note-origin-open'];
   const focusedAction = detail.contains(document.activeElement)
     ? actionAttributes.find(attribute => document.activeElement.hasAttribute(attribute))
     : null;
@@ -674,6 +674,21 @@ export function renderNoteDetail() {
   const date = new Date(note.updatedAt || note.createdAt || Date.now());
   const toc = headings.length >= 3
     ? `<details class="note-toc"><summary>On this page</summary><ul>${headings.map(item => `<li class="toc-level-${item.level}"><a href="#${escapeHtml(item.id)}">${escapeHtml(item.title)}</a></li>`).join('')}</ul></details>`
+    : '';
+  const provenance = note.provenance && typeof note.provenance === 'object'
+    ? `<section class="note-tutor-provenance" aria-label="Tutor source">
+        <strong>Saved from Tutor</strong>
+        ${note.provenance.mode ? `<span>${escapeHtml(note.provenance.mode)}</span>` : ''}
+        ${note.provenance.contextLabel ? `<span>${escapeHtml(note.provenance.contextLabel)}</span>` : ''}
+        ${Array.isArray(note.provenance.sources) ? note.provenance.sources
+          .map(source => source && source.title
+            ? `<span>${escapeHtml(source.title)}${source.location ? ` · ${escapeHtml(source.location)}` : ''}</span>`
+            : '')
+          .join('') : ''}
+        ${note.provenance.conversationId
+          ? `<button class="text-btn" type="button" data-note-origin-open="${escapeHtml(note.id)}">Open source conversation</button>`
+          : '<span>Source conversation is unavailable.</span>'}
+      </section>`
     : '';
   detail.innerHTML = `
     <header class="note-detail-header">
@@ -698,6 +713,7 @@ export function renderNoteDetail() {
       </div>
     </header>
     ${toc}
+    ${provenance}
     <div class="note-detail-body markdown-body scroll-region scroll-region-y" role="region" aria-label="Note content" tabindex="0">${renderMarkdown(note.body) || '<p class="hint">This note is empty. Edit it to add content.</p>'}</div>
     <button class="btn note-detail-back-to-top hidden" type="button" aria-label="Back to top of note" title="Back to top">↑ Back to top</button>
   `;
@@ -722,6 +738,12 @@ export function renderNoteDetail() {
   detail.querySelector('[data-note-export]').addEventListener('click', () => exportNoteMarkdown(note));
   detail.querySelector('[data-note-json]').addEventListener('click', () => downloadJSON(note, `${safeFileName(note.title || 'note')}.json`));
   detail.querySelector('[data-note-delete]').addEventListener('click', () => deleteNoteWithUndo(note.id));
+  detail.querySelector('[data-note-origin-open]')?.addEventListener('click', () => {
+    emit('tutor:open-message', {
+      conversationId: note.provenance.conversationId,
+      messageId: note.provenance.messageId
+    });
+  });
   if (focusedAction) detail.querySelector(`[${focusedAction}]`)?.focus({ preventScroll: true });
 }
 
@@ -1160,7 +1182,7 @@ export function init(deps) {
       renderEverything();
     }
   }));
-  on('tutor:save-note', async ({ question, text }) => {
+  on('tutor:save-note', async ({ question, text, provenance = null }) => {
     const now = Date.now();
     const previousSelectedNoteId = selectedNoteId;
     const previousNotebooks = notebooks.map(notebook => ({ ...notebook }));
@@ -1172,6 +1194,9 @@ export function init(deps) {
       tags: ['Tutor'],
       body: cleanNoteBody(text),
       aiGenerated: false,
+      ...(provenance && typeof provenance === 'object'
+        ? { provenance: structuredClone(provenance) }
+        : {}),
       createdAt: now,
       updatedAt: now
     });

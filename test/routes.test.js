@@ -125,10 +125,9 @@ test('extracted routes and frontend modules are mounted correctly', async () => 
     aiResponseIndex = 0;
     const tutor = await agent.post('/api/ai').set(headers).send({ input: 'Make a trace table.', history: [] });
     assert.equal(tutor.status, 200);
-    assert.match(aiRequests[1].messages[0].content, /Begin with a short hint, then give per-cell or per-row feedback/);
-    assert.match(aiRequests[1].messages[0].content, /do not create another table or answer_table block/);
-    assert.match(aiRequests[1].messages[0].content, /Never provide a replacement or missing answer/);
-    assert.match(aiRequests[1].messages[0].content, /end by asking the student to try the table again/);
+    assert.match(aiRequests[1].messages[0].content, /Selected learning mode: Study/);
+    assert.match(aiRequests[1].messages[0].content, /submitted answer table/);
+    assert.match(aiRequests[1].messages[0].content, /constructive per-cell feedback/i);
     assert.match(aiRequests[1].messages[1].content, /exact provided file name as title/);
     assert.match(aiRequests[1].messages[1].content, /no more than 3/);
     assert.match(aiRequests[1].messages[1].content, /URLs, page numbers, ISBNs/);
@@ -149,6 +148,42 @@ test('extracted routes and frontend modules are mounted correctly', async () => 
     assert.doesNotMatch(tutor.body.text, /tutor_sources|Official Documentation/);
     assert.match(aiRequests[2].messages.at(-1).content, /Fix only the answer_table JSON block/);
 
+    aiResponses = ['Mode response'];
+    aiResponseIndex = 0;
+    for (const [mode, label] of [
+      ['explain', 'Explain'],
+      ['study', 'Study'],
+      ['practice', 'Practice'],
+      ['revise', 'Revise']
+    ]) {
+      const requestIndex = aiRequests.length;
+      const response = await agent.post('/api/ai').set(headers).send({
+        input: 'Please help me understand this topic.',
+        history: [],
+        mode
+      });
+      assert.equal(response.status, 200, JSON.stringify(response.body));
+      assert.match(aiRequests[requestIndex].messages[0].content, new RegExp(`Selected learning mode: ${label}`));
+    }
+
+    const requestCount = aiRequests.length;
+    const invalidMode = await agent.post('/api/ai').set(headers).send({
+      input: 'Explain this.',
+      mode: 'assessment'
+    });
+    assert.equal(invalidMode.status, 400);
+    assert.equal(invalidMode.body.error, 'Tutor mode must be explain, study, practice, or revise.');
+    assert.equal(aiRequests.length, requestCount);
+
+    const oversized = await agent.post('/api/ai').set(headers).send({
+      input: 'x'.repeat(4001),
+      history: [],
+      mode: 'study'
+    });
+    assert.equal(oversized.status, 400);
+    assert.equal(oversized.body.error, 'A question must be no longer than 4000 characters.');
+    assert.equal(aiRequests.length, requestCount);
+
     aiResponses = [
       'Unsafe prose\n\n```answer_table\n{"title":"bad"}\n```',
       'Private model error: raw JSON {"answer":"secret"}'
@@ -167,10 +202,18 @@ test('extracted routes and frontend modules are mounted correctly', async () => 
     const validatedSources = await agent.post('/api/ai').set(headers).send({
       input: 'Explain the rule.',
       history: [],
-      references: [],
+      references: [{
+        type: 'document',
+        title: 'Lecture notes.pdf',
+        course: 'Biology',
+        sourceId: 'document-1',
+        sectionLabel: 'Chapter 2',
+        text: 'The supplied chapter excerpt explains the rule.'
+      }],
       materials: [{ id: 'note-1', fileName: 'Lecture notes.pdf', sectionLabels: ['Chapter 2'] }]
     });
     assert.equal(validatedSources.status, 200);
+    assert.ok(aiRequests.at(-1).messages.some(message => message.content.includes('The supplied chapter excerpt')));
     assert.deepEqual(validatedSources.body.sources, [
       { type: 'user_material', title: 'Lecture notes.pdf', detail: 'Chapter 2' },
       { type: 'suggested_reading', title: 'Official Documentation', detail: 'truth tables' }

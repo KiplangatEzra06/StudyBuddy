@@ -166,7 +166,134 @@ The dated sequence below is a planning baseline, not evidence of completed work 
 - Review logs and known defects.
 - Record release notes and December redesign prerequisites.
 
-## 7. AI integration architecture
+## 7. Phase 1A Tutor, learning-event and indexing specification
+
+### 7.1 Authority and status
+
+- **Approved:** the requirements in this section are derived from the supplied November 2026 reconciliation task and decisions already recorded in repository specifications.
+- **Implementation:** code implementation is not part of this documentation reconciliation task.
+- **Missing source limitation:** the consolidated Draft v2.0, UX v1.2, Blueprint 03, Blueprint 11 and Blueprint 12 files could not be located in the repository or available workspace. Any conflict with those sources must be resolved by reviewing the missing originals.
+
+Authoritative repository decisions for this phase:
+
+- UI and interaction: `UI_UX_BLUEPRINT.md`
+- Tutor and feature behavior: `FEATURE_SPECIFICATIONS.md`
+- Architecture and storage: `architecture/STORAGE_AUDIT.md` and `architecture/MULTI_USER_ARCHITECTURE_SPEC.md`
+- Security and file boundaries: `architecture/API_SECURITY_POLICY.md` and `architecture/FILE_SECURITY_POLICY.md`
+- Phase sequencing: `architecture/PHASE_1_BACKLOG.md`
+
+### 7.2 Tutor contract
+
+Implement one adaptive Tutor with four selectable modes: Explain, Study, Practice and Revise. Do not create separate AI systems or selectable activity modes.
+
+Activity context modifies the approach:
+
+| Activity | Explain/Study | Practice/Revise |
+|---|---|---|
+| Assignment | Guided concept explanation and next-step walkthrough | Hint-first attempt support and constructive feedback |
+| Quiz | Explain relevant concepts | Questions, review and mistakes |
+| Flashcards | Connect and explain concepts | Recall prompts and review |
+
+Assessment mode is opt-in for one assessment, displayed visibly and logged when switched off. It starts with hints, requests a learner attempt and provides feedback. It is guidance, not enforcement.
+
+### 7.3 Retrieval and context contract
+
+Resolve scope before retrieval:
+
+1. selected passage;
+2. open document;
+3. active study set;
+4. active topic;
+5. active course;
+6. general academic knowledge.
+
+Use the narrowest applicable scope and never widen it without explicit learner approval. General knowledge must be labelled as not grounded in learner materials. Exclude materials restricted from external-AI sending before provider assembly.
+
+Provider payloads contain only relevant retrieved content and the learner question plus required system instructions. Store immutable context snapshots on each message. Citation output must resolve to verified material chunk and source-span metadata.
+
+### 7.4 Learning events
+
+The minimum event foundation for Phase 1 includes:
+
+- material opened;
+- material finished;
+- flashcard reviewed;
+- quiz attempted;
+- Tutor question asked;
+- assignment step completed;
+- study session started;
+- study session ended.
+
+Broader references include note created, question answered, focus session finished and task completed. Preserve these as overlapping event names until finalized taxonomy/version decisions are approved.
+
+The minimum common event structure:
+
+- owner;
+- timestamp;
+- event type;
+- relevant entity references;
+- schema version.
+
+Events are append-only. Subtype names and payload schemas remain unresolved; do not infer mastery or sensitive traits from event data.
+
+### 7.5 Persistence and indexing
+
+PostgreSQL/Neon is authoritative. IndexedDB is an account-scoped cache or limited offline outbox. It is not an independent source of truth.
+
+Conversations and messages are persistent owned records. A message stores an immutable context snapshot and source references. Tutor panel and Learning Studio share one conversation store.
+
+Material processing lifecycle:
+
+- Uploaded
+- Processing
+- Indexed
+- Ready
+
+Failure states:
+
+- Failed
+- Reprocessing
+- Archived
+
+Ready requires extraction, chunking, embedding and verified citation anchors. Material versions, chunks and source anchors must carry stable references.
+
+Required material metadata:
+
+- content hash;
+- version;
+- chunk identifiers;
+- page/character-range anchors;
+- embedding model;
+- embedding model version;
+- embedding dimension;
+- processing status;
+- failure reason;
+- external-AI restriction.
+
+OCR remains out of scope for v1.
+
+### 7.6 Phase 1 acceptance matrix
+
+| ID | Acceptance criterion | Required test |
+|---|---|---|
+| P1A-01 | Four Tutor modes are available | Frontend configuration and backend mode-validation tests |
+| P1A-02 | Activity behaviours operate within approved modes | Activity-context prompt/route tests |
+| P1A-03 | Assessment mode starts hint-first and logs disabling | Browser state test plus append-only event test |
+| P1A-04 | Tutor questions generate learning events | Mock-provider and event-persistence tests |
+| P1A-05 | Material opening/finish generate events | Material lifecycle integration tests |
+| P1A-06 | Flashcard reviews and quiz attempts generate events | Feature and event integration tests |
+| P1A-07 | Assignment step completion generates events | Assignment workflow test |
+| P1A-08 | Learning events cannot be updated/deleted through supported APIs | Append-only authorization and repository tests |
+| P1A-09 | Indexed processing creates chunks and citation anchors | Processing unit/integration test |
+| P1A-10 | Ready is assigned only after all indexing steps succeed | State-transition tests |
+| P1A-11 | Failed processing exposes a reason and retry | UI and processing retry tests |
+| P1A-12 | Retrieval scope is fixed before retrieval | Scope-policy and provider-payload tests |
+| P1A-13 | Message context snapshots are immutable | Persistence update/delete test |
+| P1A-14 | Citations resolve to verified source spans | Citation integration test |
+| P1A-15 | Tutor panel and Learning Studio share one conversation store | Navigation/browser integration test |
+| P1A-16 | Existing workflows remain compatible | Focused and full regression suites |
+
+## 8. AI integration architecture
 
 Keep the AI provider behind a service interface. The application should not make provider-specific assumptions throughout feature code.
 

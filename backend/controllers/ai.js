@@ -18,6 +18,11 @@ const {
   validateReferences
 } = require('../services/ai-content');
 const { hasOnlyFields, isPlainObject } = require('../middleware/request-validation');
+const { buildTutorPolicy, resolveTutorMode } = require('../services/tutor-policy');
+const { transaction } = require('../../db/pool');
+const learningRepository = require('../repositories/learning-studio');
+const { stableId } = require('../services/learning-studio');
+const TUTOR_INPUT_LIMIT = 4000;
 
 async function aiHealthCheck(req, res) {
   let answeredModel;
@@ -153,8 +158,12 @@ async function tutor(req, res) {
   if (typeof req.body.input !== 'string' || !req.body.input.trim()) {
     return res.status(400).json({ error: 'A question is required.' });
   }
-  if (req.body.input.length > 4000) {
-    return res.status(400).json({ error: 'A question must be no longer than 4000 characters.' });
+  if (req.body.input.length > TUTOR_INPUT_LIMIT) {
+    return res.status(400).json({ error: `A question must be no longer than ${TUTOR_INPUT_LIMIT} characters.` });
+  }
+  const mode = resolveTutorMode(req.body.mode);
+  if (!mode) {
+    return res.status(400).json({ error: 'Tutor mode must be explain, study, practice, or revise.' });
   }
   const input = req.body.input.trim();
   const history = validateTutorHistory(req.body.history, res);
@@ -167,20 +176,33 @@ async function tutor(req, res) {
   }
   const references = validateReferences(req.body.references, res);
   if (!references) return;
+  let sendableReferences = references.filter(reference =>
+    reference.externalAiRestricted !== true
+  );
+  const persistTutorRecord = typeof req.body.conversationId === 'string'
+    && typeof req.body.requestId === 'string';
+  const conversationId = typeof req.body.conversationId === 'string'
+    && /^[A-Za-z0-9_-]{1,128}$/.test(req.body.conversationId)
+    ? req.body.conversationId
+    : stableId('conv');
+  const requestId = typeof req.body.requestId === 'string'
+    && /^[A-Za-z0-9_-]{1,128}$/.test(req.body.requestId)
+    ? req.body.requestId
+    : stableId('req');
 
-  const providedMaterials = normalizeAvailableMaterials(materials, references);
-  const sourceMaterial = references.map(reference => ({
+  const providedMaterials = normalizeAvailableMaterials(materials, sendableReferences);
+  const sourceMaterial = sendableReferences.map(reference => ({
     label: getReferenceLabel(reference),
     course: reference.course,
     text: reference.text
   }));
   const systemMessages = [
-    { role: 'system', content: prompts.tutor },
+    { role: 'system', content: buildTutorPolicy(mode) },
     { role: 'system', content: prompts.tutorSources },
     ...(providedMaterials.length ? [{ role: 'system', content: prompts.tutorMaterialCatalogue }] : []),
-    ...(references.length ? [{ role: 'system', content: prompts.tutorReferences }] : [])
+    ...(sendableReferences.length ? [{ role: 'system', content: prompts.tutorReferences }] : [])
   ];
-  if (references.some(reference => reference.type === 'assignment')) {
+    if (sendableReferences.some(reference => reference.type === 'assignment')) {
     systemMessages.push({ role: 'system', content: prompts.tutorAssignment });
   }
   const sourceMessages = getTutorSourceMessages(providedMaterials, sourceMaterial);
@@ -202,6 +224,39 @@ async function tutor(req, res) {
   }
 
   try {
+    const now = new Date();
+    if (persistTutorRecord) {
+      await transaction(async client => {
+        await learningRepository.upsertTutorConversation(client.query.bind(client), {
+          id: conversationId,
+          ownerId: req.session.ownerId,
+          title: 'Tutor conversation',
+          mode,
+          createdAt: now,
+          updatedAt: now
+        });
+        await learningRepository.appendTutorMessage(client.query.bind(client), {
+          id: requestId,
+          ownerId: req.session.ownerId,
+          conversationId,
+          role: 'user',
+          content: input,
+          mode,
+          createdAt: now
+        });
+        await learningRepository.appendLearningEvent(client.query.bind(client), {
+          id: stableId('evt'),
+          ownerId: req.session.ownerId,
+          eventType: 'tutor.question_asked',
+          occurredAt: now.toISOString(),
+          schemaVersion: 1,
+          entityRefs: { conversationId, requestId },
+          payload: {},
+          idempotencyKey: `tutor-question:${requestId}`
+        });
+      }, 'Tutor message persistence');
+    }
+
     const tutorMessages = [
       ...systemMessages,
       ...history,
@@ -221,7 +276,7 @@ async function tutor(req, res) {
           { role: 'assistant', content: responseText },
           {
             role: 'user',
-            content: 'Fix only the answer_table JSON block. Return one valid fenced answer_table block with a title, 1-8 string columns, 1-12 rows each with a string label and one string cell per column, string hint, and in-bounds locked_cells pairs. Leave all student-answer cells blank; do not include a solution or extra text.'
+            content: 'Fix only the answer_table JSON block. Return one valid fenced answer_table block with a title, 1-8 string columns, 1-12 rows each with a string label and one string cell per column, string hint, and in-bounds locked_cells pairs. For interactive practice, leave learner-answer cells blank; for a directly requested educational worked example that is not assessed work, fill completed examples. Do not complete assessed work.'
           }
         ],
         maxTokens: 1000,
@@ -242,6 +297,58 @@ async function tutor(req, res) {
       answerTable: parsedReply.invalid ? null : parsedReply.answerTable,
       sources: validateTutorSources(parsedReply.sources, providedMaterials)
     };
+    const assistantMessageId = stableId('msg');
+    if (persistTutorRecord) {
+      await transaction(async client => {
+        await learningRepository.appendTutorMessage(client.query.bind(client), {
+          id: assistantMessageId,
+          ownerId: req.session.ownerId,
+          conversationId,
+          role: 'assistant',
+          content: text,
+          mode,
+          retryOfMessageId: typeof req.body.contextSnapshot?.retryOfMessageId === 'string'
+            ? req.body.contextSnapshot.retryOfMessageId
+            : null,
+          createdAt: new Date()
+        });
+        const clientSnapshot = isPlainObject(req.body.contextSnapshot)
+          ? req.body.contextSnapshot
+          : {};
+        await learningRepository.insertContextSnapshot(client.query.bind(client), {
+          id: stableId('snap'),
+          ownerId: req.session.ownerId,
+          conversationId,
+          messageId: assistantMessageId,
+          mode,
+          scopeType: typeof clientSnapshot.scopeType === 'string'
+            ? clientSnapshot.scopeType
+            : (sendableReferences.length ? 'material' : 'general'),
+          scopeSourceId: typeof clientSnapshot.scopeSourceId === 'string'
+            ? clientSnapshot.scopeSourceId
+            : null,
+          scopeCourse: typeof clientSnapshot.scopeCourse === 'string'
+            ? clientSnapshot.scopeCourse
+            : null,
+          materialIds: Array.isArray(clientSnapshot.materialIds)
+            ? clientSnapshot.materialIds.filter(id => typeof id === 'string').slice(0, 8)
+            : materials.map(material => typeof material.id === 'string' ? material.id : '').filter(Boolean),
+          chunkIds: Array.isArray(clientSnapshot.chunkIds)
+            ? clientSnapshot.chunkIds.filter(id => typeof id === 'string').slice(0, 40)
+            : [],
+          sourceMetadata: {
+            references: sendableReferences.map(reference => ({
+              title: reference.title,
+              sectionLabel: reference.sectionLabel || null,
+              sourceId: reference.sourceId || null
+            })),
+            generalKnowledge: sendableReferences.length === 0
+          },
+          schemaVersion: 1,
+          createdAt: new Date()
+        });
+      }, 'Tutor response persistence');
+    }
     if (streaming) {
       if (!res.destroyed) {
         res.write(`data: ${JSON.stringify({ ...result, done: true })}\n\n`);
@@ -251,6 +358,22 @@ async function tutor(req, res) {
       res.json(result);
     }
   } catch (error) {
+    if (error && (error.code === 'ECONNREFUSED' || error.code?.startsWith?.('08')
+      || ['57P01', '57P02', '57P03', '53300'].includes(error.code))) {
+      if (streaming && res.headersSent) {
+        if (!res.destroyed) {
+          res.write(`data: ${JSON.stringify({
+            error: 'The Tutor response could not be persisted. It was not marked successful.',
+            status: 503
+          })}\n\n`);
+          res.end();
+        }
+      } else {
+        return res.status(503).json({
+          error: 'The Tutor response could not be persisted. It was not marked successful.'
+        });
+      }
+    } else
     if (streaming && res.headersSent) {
       if (!res.destroyed) {
         res.write(`data: ${JSON.stringify({

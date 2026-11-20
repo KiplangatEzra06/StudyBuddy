@@ -5,6 +5,11 @@ const os = require('node:os');
 const path = require('node:path');
 const { Pool } = require('pg');
 require('dotenv').config();
+const {
+  assertIsolatedTestDatabase,
+  cleanupTestDatabase,
+  connectionConfigWithSearchPath
+} = require('./helpers/database-target');
 const assignmentBriefsRepository = require('../backend/repositories/assignment-briefs');
 const {
   loadMigrations,
@@ -14,48 +19,50 @@ const {
 } = require('../db/migration-runner');
 
 const databaseUrl = process.env.TEST_MIGRATION_DATABASE_URL;
+let databaseConnection;
 
 if (!databaseUrl) {
   test('migration database integration', {
-    skip: 'TEST_MIGRATION_DATABASE_URL is unset; use a disposable, non-production PostgreSQL database to run migration integration tests.'
+    skip: 'SKIPPED: TEST_MIGRATION_DATABASE_URL is unset; configure and independently verify an isolated migration test database to run migration integration tests.'
   }, () => {});
 } else {
-  const parsedUrl = new URL(databaseUrl);
-  if (!['postgres:', 'postgresql:'].includes(parsedUrl.protocol)) {
-    throw new Error('Refusing migration integration tests: TEST_MIGRATION_DATABASE_URL must use PostgreSQL.');
+  let blockedReason = '';
+  try {
+    databaseConnection = assertIsolatedTestDatabase({
+      connectionString: databaseUrl,
+      identityPrefix: 'TEST_MIGRATION_DATABASE'
+    });
+  } catch (error) {
+    blockedReason = error.message;
   }
-  if (parsedUrl.hostname.includes('-pooler')) {
-    throw new Error('Migration integration tests require a direct, non-pooled PostgreSQL endpoint because they set an isolated search_path.');
+  if (!blockedReason && new URL(databaseUrl).hostname.includes('-pooler')) {
+    blockedReason = 'BLOCKED: Migration integration tests require a direct PostgreSQL endpoint for isolated schema setup.';
   }
-  function sameDatabase(left, right) {
-    if (!left || !right) return false;
-    const leftUrl = new URL(left);
-    const rightUrl = new URL(right);
-    return leftUrl.hostname === rightUrl.hostname
-      && leftUrl.port === rightUrl.port
-      && decodeURIComponent(leftUrl.pathname) === decodeURIComponent(rightUrl.pathname);
-  }
-  if (sameDatabase(databaseUrl, process.env.DATABASE_URL)) {
-    throw new Error('Refusing migration integration tests because TEST_MIGRATION_DATABASE_URL equals DATABASE_URL.');
-  }
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Refusing migration integration tests when NODE_ENV is production.');
+  if (!blockedReason && process.env.NODE_ENV === 'production') {
+    blockedReason = 'BLOCKED: Migration integration tests cannot run with NODE_ENV=production.';
   }
 
+  if (blockedReason) {
+    test('migration database integration', { skip: blockedReason }, () => {});
+  } else registerMigrationIntegrationSuite();
+}
+
+function registerMigrationIntegrationSuite() {
   test('migration initialization, adoption, failure, locking, checksums, and convergence', async t => {
     const schema = `sb_migration_test_${process.pid}_${Math.random().toString(36).slice(2, 8)}`;
     const quotedSchema = `"${schema}"`;
-    const adminPool = new Pool({ connectionString: databaseUrl, max: 1 });
-    await adminPool.query(`CREATE SCHEMA ${quotedSchema}`);
-    const pool = new Pool({
-      connectionString: databaseUrl,
-      options: `-c search_path=${schema}`,
-      max: 3
+    const adminPool = new Pool({
+      ...databaseConnection.connectionConfig,
+      max: 1
     });
+    let pool;
+    let schemaCreated = false;
 
     async function resetSchema() {
       await adminPool.query(`DROP SCHEMA ${quotedSchema} CASCADE`);
+      schemaCreated = false;
       await adminPool.query(`CREATE SCHEMA ${quotedSchema}`);
+      schemaCreated = true;
     }
 
     async function createTemporaryMigrations(entries) {
@@ -68,16 +75,74 @@ if (!databaseUrl) {
     }
 
     try {
+      await adminPool.query(`CREATE SCHEMA ${quotedSchema}`);
+      schemaCreated = true;
+      pool = new Pool({
+        ...connectionConfigWithSearchPath(databaseConnection, schema),
+        max: 3
+      });
       const baselinePath = path.join(__dirname, '..', 'db', 'migrations', '0001_initial_schema.sql');
       const baselineSql = fs.readFileSync(baselinePath, 'utf8');
       const baselineMigrations = loadMigrations();
+      const runCurrentMigrations = () => runMigrations(pool, baselineMigrations, {
+        allowDestructive: true
+      });
 
-      await t.test('fresh database runs the baseline exactly once and status is current', async () => {
+      await t.test('fresh database runs all migrations exactly once and status is current', async () => {
         assert.equal((await getMigrationStatus(pool, baselineMigrations)).state, 'empty');
-        const result = await runMigrations(pool, baselineMigrations);
-        assert.deepEqual(result.applied, ['0001_initial_schema']);
+        const result = await runCurrentMigrations();
+        assert.deepEqual(result.applied, ['0001_initial_schema', '0002_learning_studio_foundation']);
         assert.equal((await getMigrationStatus(pool, baselineMigrations)).state, 'tracked');
-        assert.deepEqual((await runMigrations(pool, baselineMigrations)).applied, []);
+        assert.deepEqual((await runCurrentMigrations()).applied, []);
+      });
+
+      await resetSchema();
+      await t.test('learning events and context snapshots reject mutation and deletion', async () => {
+        await runCurrentMigrations();
+        await pool.query(
+          `INSERT INTO tutor_conversations (id, owner_id) VALUES ($1, $2)`,
+          ['immutable-conversation', 'test-owner']
+        );
+        await pool.query(
+          `INSERT INTO tutor_messages (id, owner_id, conversation_id, role, content)
+           VALUES ($1, $2, $3, 'assistant', 'A sourced response.')`,
+          ['immutable-message', 'test-owner', 'immutable-conversation']
+        );
+        await pool.query(
+          `INSERT INTO tutor_context_snapshots (
+             id, owner_id, conversation_id, message_id, mode, scope_type
+           ) VALUES ($1, $2, $3, $4, 'study', 'document')`,
+          ['immutable-snapshot', 'test-owner', 'immutable-conversation', 'immutable-message']
+        );
+        await pool.query(
+          `INSERT INTO learning_events (id, owner_id, event_type, occurred_at)
+           VALUES ($1, $2, 'tutor.question_asked', now())`,
+          ['immutable-event', 'test-owner']
+        );
+
+        await assert.rejects(
+          () => pool.query(
+            `UPDATE tutor_context_snapshots SET scope_type = 'general' WHERE id = $1`,
+            ['immutable-snapshot']
+          ),
+          /Tutor context snapshots are immutable/
+        );
+        await assert.rejects(
+          () => pool.query(`DELETE FROM tutor_context_snapshots WHERE id = $1`, ['immutable-snapshot']),
+          /Tutor context snapshots are immutable/
+        );
+        await assert.rejects(
+          () => pool.query(`DELETE FROM tutor_conversations WHERE id = $1`, ['immutable-conversation']),
+          /Tutor context snapshots are immutable/
+        );
+        await assert.rejects(
+          () => pool.query(`UPDATE learning_events SET payload = '{}'::jsonb WHERE id = $1`, ['immutable-event']),
+          /Learning events are append-only/
+        );
+        await assert.rejects(
+          () => pool.query(`DELETE FROM learning_events WHERE id = $1`, ['immutable-event']),
+          /Learning events are append-only/
+        );
       });
 
       await resetSchema();
@@ -117,7 +182,7 @@ if (!databaseUrl) {
 
       await resetSchema();
       await t.test('applied migration checksum changes stop execution', async () => {
-        await runMigrations(pool, baselineMigrations);
+        await runCurrentMigrations();
         const modified = await createTemporaryMigrations({
           '0001_initial_schema.sql': `${baselineSql}\n-- unexpected edit\n`
         });
@@ -145,11 +210,11 @@ if (!databaseUrl) {
       await resetSchema();
       await t.test('concurrent migration runs serialize and apply the baseline once', async () => {
         const results = await Promise.all([
-          runMigrations(pool, baselineMigrations),
-          runMigrations(pool, baselineMigrations)
+          runCurrentMigrations(),
+          runCurrentMigrations()
         ]);
-        assert.equal(results.reduce((sum, result) => sum + result.applied.length, 0), 1);
-        assert.equal((await pool.query('SELECT count(*)::int AS count FROM studybuddy_schema_migrations')).rows[0].count, 1);
+        assert.equal(results.reduce((sum, result) => sum + result.applied.length, 0), 2);
+        assert.equal((await pool.query('SELECT count(*)::int AS count FROM studybuddy_schema_migrations')).rows[0].count, 2);
       });
 
       await resetSchema();
@@ -162,19 +227,20 @@ if (!databaseUrl) {
 
       await resetSchema();
       await t.test('fresh initialization and adopted baseline reach the same schema metadata', async () => {
-        await runMigrations(pool, baselineMigrations);
+        await runCurrentMigrations();
         const freshSchema = await readSchemaMetadata(pool);
 
         await resetSchema();
         await pool.query(baselineSql);
         await adoptBaseline(pool, baselineMigrations);
+        await runCurrentMigrations();
         const adoptedSchema = await readSchemaMetadata(pool);
         assert.deepEqual(adoptedSchema, freshSchema);
       });
 
       await resetSchema();
       await t.test('assignment brief records are isolated by server-derived owner ID', async () => {
-        await runMigrations(pool, baselineMigrations);
+        await runCurrentMigrations();
         const query = (sql, params) => pool.query(sql, params);
         const assignmentId = 'shared-assignment';
         const ownerA = 'admin:test-owner-a';
@@ -214,9 +280,12 @@ if (!databaseUrl) {
         assert.equal(ownerBAfter.rows[0].brief_extracted_text, 'Owner B content');
       });
     } finally {
-      await pool.end();
-      await adminPool.query(`DROP SCHEMA IF EXISTS ${quotedSchema} CASCADE`);
-      await adminPool.end();
+      await cleanupTestDatabase({
+        applicationPool: pool,
+        adminPool,
+        schemaName: schema,
+        schemaCreated
+      });
     }
   });
 }
@@ -225,7 +294,9 @@ async function readSchemaMetadata(pool) {
   const client = await pool.connect();
   try {
     const columns = await client.query(`
-        SELECT table_name, column_name, data_type, is_nullable, is_identity
+        SELECT table_name, column_name, data_type, is_nullable, is_identity,
+          identity_generation, is_generated, generation_expression, column_default,
+          character_maximum_length, datetime_precision
         FROM information_schema.columns
         WHERE table_schema = current_schema()
         ORDER BY table_name, ordinal_position

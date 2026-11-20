@@ -10,59 +10,59 @@ const DESTRUCTIVE_REVIEW_MARKER = '-- STUDYBUDDY-DESTRUCTIVE-CHANGE-REVIEWED';
 
 const BASELINE_COLUMNS = {
   decks: {
-    id: ['bigint', false, true],
-    name: ['text', false],
-    created_at: ['timestamp with time zone', false]
+    id: ['bigint', false, null, 'ALWAYS'],
+    name: ['text', false, null],
+    created_at: ['timestamp with time zone', false, 'now()']
   },
   cards: {
-    id: ['bigint', false, true],
-    topic: ['text', false],
-    front: ['text', false],
-    back: ['text', false],
-    ease_factor: ['real', false],
-    interval_days: ['integer', false],
-    repetitions: ['integer', false],
-    due_at: ['timestamp with time zone', false],
-    created_at: ['timestamp with time zone', false],
-    deck_id: ['bigint', false],
-    subject: ['text', true],
-    unit: ['text', false],
-    format: ['text', false],
-    ai_generated: ['boolean', false],
-    mastered: ['boolean', false],
-    source_document_id: ['text', true],
-    source_document_title: ['text', true],
-    source_note_id: ['text', true],
-    source_note_title: ['text', true],
-    deleted_at: ['timestamp with time zone', true]
+    id: ['bigint', false, null, 'ALWAYS'],
+    topic: ['text', false, null],
+    front: ['text', false, null],
+    back: ['text', false, null],
+    ease_factor: ['real', false, '2.5'],
+    interval_days: ['integer', false, '0'],
+    repetitions: ['integer', false, '0'],
+    due_at: ['timestamp with time zone', false, 'now()'],
+    created_at: ['timestamp with time zone', false, 'now()'],
+    deck_id: ['bigint', false, null],
+    subject: ['text', true, null],
+    unit: ['text', false, "''::text"],
+    format: ['text', false, "'basic'::text"],
+    ai_generated: ['boolean', false, 'false'],
+    mastered: ['boolean', false, 'false'],
+    source_document_id: ['text', true, null],
+    source_document_title: ['text', true, null],
+    source_note_id: ['text', true, null],
+    source_note_title: ['text', true, null],
+    deleted_at: ['timestamp with time zone', true, null]
   },
   reviews: {
-    id: ['bigint', false, true],
-    card_id: ['bigint', false],
-    reviewed_at: ['timestamp with time zone', false],
-    user_answer: ['text', true],
-    score: ['integer', false],
-    quality: ['integer', false],
-    response_ms: ['integer', true],
-    feedback: ['text', true]
+    id: ['bigint', false, null, 'ALWAYS'],
+    card_id: ['bigint', false, null],
+    reviewed_at: ['timestamp with time zone', false, 'now()'],
+    user_answer: ['text', true, null],
+    score: ['integer', false, null],
+    quality: ['integer', false, null],
+    response_ms: ['integer', true, null],
+    feedback: ['text', true, null]
   },
   session: {
-    sid: ['character varying', false],
-    sess: ['json', false],
-    expire: ['timestamp without time zone', false]
+    sid: ['character varying', false, null],
+    sess: ['json', false, null],
+    expire: ['timestamp without time zone', false, null]
   },
   assignment_workspaces: {
-    owner_id: ['text', false],
-    assignment_id: ['text', false],
-    assignment_data: ['jsonb', false],
-    brief_document_id: ['text', true],
-    brief_file_name: ['text', true],
-    brief_mime_type: ['text', true],
-    brief_file_size: ['bigint', true],
-    brief_extracted_text: ['text', true],
-    brief_status: ['text', false],
-    created_at: ['timestamp with time zone', false],
-    updated_at: ['timestamp with time zone', false]
+    owner_id: ['text', false, null],
+    assignment_id: ['text', false, null],
+    assignment_data: ['jsonb', false, null],
+    brief_document_id: ['text', true, null],
+    brief_file_name: ['text', true, null],
+    brief_mime_type: ['text', true, null],
+    brief_file_size: ['bigint', true, null],
+    brief_extracted_text: ['text', true, null],
+    brief_status: ['text', false, "'ready'::text"],
+    created_at: ['timestamp with time zone', false, 'now()'],
+    updated_at: ['timestamp with time zone', false, 'now()']
   }
 };
 
@@ -75,29 +75,138 @@ const BASELINE_CONSTRAINTS = {
   session_pkey: ['p', 'primary key (sid)'],
   assignment_workspaces_pkey: ['p', 'primary key (owner_id, assignment_id)'],
   assignment_workspaces_owner_id_brief_document_id_key: ['u', 'unique (owner_id, brief_document_id)'],
-  assignment_workspaces_brief_status_check: ['c', 'brief_status', "'ready'::text", "'needs_text'::text"]
+  assignment_workspaces_brief_status_check: [
+    'c',
+    "check ((brief_status = any (array['ready'::text, 'needs_text'::text])))"
+  ]
 };
 
 const BASELINE_INDEXES = {
-  decks_pkey: ['unique', 'decks', '(id)'],
-  decks_name_lower_idx: ['unique', 'decks', '(lower(name))'],
-  cards_pkey: ['unique', 'cards', '(id)'],
-  cards_due_at_idx: ['nonunique', 'cards', '(due_at)'],
-  cards_topic_idx: ['nonunique', 'cards', '(topic)'],
-  cards_deck_id_idx: ['nonunique', 'cards', '(deck_id)'],
-  cards_deleted_at_idx: ['nonunique', 'cards', '(deleted_at)'],
-  reviews_pkey: ['unique', 'reviews', '(id)'],
-  reviews_card_id_idx: ['nonunique', 'reviews', '(card_id)'],
-  reviews_reviewed_at_idx: ['nonunique', 'reviews', '(reviewed_at)'],
-  session_pkey: ['unique', 'session', '(sid)'],
-  IDX_session_expire: ['nonunique', 'session', '(expire)'],
-  assignment_workspaces_pkey: ['unique', 'assignment_workspaces', '(owner_id, assignment_id)'],
-  assignment_workspaces_owner_id_brief_document_id_key: ['unique', 'assignment_workspaces', '(owner_id, brief_document_id)'],
-  assignment_workspaces_owner_updated_idx: ['nonunique', 'assignment_workspaces', '(owner_id, updated_at DESC)']
+  decks_pkey: { table: 'decks', unique: true, primary: true, keys: ['id'] },
+  decks_name_lower_idx: { table: 'decks', unique: true, keys: ['lower(name)'] },
+  cards_pkey: { table: 'cards', unique: true, primary: true, keys: ['id'] },
+  cards_due_at_idx: { table: 'cards', keys: ['due_at'] },
+  cards_topic_idx: { table: 'cards', keys: ['topic'] },
+  cards_deck_id_idx: { table: 'cards', keys: ['deck_id'] },
+  cards_deleted_at_idx: { table: 'cards', keys: ['deleted_at'] },
+  reviews_pkey: { table: 'reviews', unique: true, primary: true, keys: ['id'] },
+  reviews_card_id_idx: { table: 'reviews', keys: ['card_id'] },
+  reviews_reviewed_at_idx: { table: 'reviews', keys: ['reviewed_at'] },
+  session_pkey: { table: 'session', unique: true, primary: true, keys: ['sid'] },
+  IDX_session_expire: { table: 'session', keys: ['expire'] },
+  assignment_workspaces_pkey: {
+    table: 'assignment_workspaces', unique: true, primary: true, keys: ['owner_id', 'assignment_id']
+  },
+  assignment_workspaces_owner_id_brief_document_id_key: {
+    table: 'assignment_workspaces', unique: true, keys: ['owner_id', 'brief_document_id']
+  },
+  assignment_workspaces_owner_updated_idx: {
+    table: 'assignment_workspaces', keys: ['owner_id', 'updated_at desc']
+  }
+};
+
+const BASELINE_SEQUENCES = {
+  decks_id_seq: { table: 'decks', column: 'id' },
+  cards_id_seq: { table: 'cards', column: 'id' },
+  reviews_id_seq: { table: 'reviews', column: 'id' }
+};
+
+const BASELINE_COLUMN_MODIFIERS = {
+  'character varying': { character_maximum_length: null },
+  'timestamp with time zone': { datetime_precision: 6 },
+  'timestamp without time zone': { datetime_precision: 6 }
 };
 
 function normalizeSql(value) {
-  return value.toLowerCase().replace(/["\s]/g, '');
+  const sql = String(value || '');
+  const tokens = [];
+  let index = 0;
+
+  while (index < sql.length) {
+    if (/\s/.test(sql[index])) {
+      index += 1;
+      continue;
+    }
+
+    if (sql.startsWith('--', index)) {
+      const end = sql.indexOf('\n', index + 2);
+      index = end === -1 ? sql.length : end + 1;
+      continue;
+    }
+
+    if (sql.startsWith('/*', index)) {
+      let depth = 1;
+      index += 2;
+      while (index < sql.length && depth > 0) {
+        if (sql.startsWith('/*', index)) {
+          depth += 1;
+          index += 2;
+        } else if (sql.startsWith('*/', index)) {
+          depth -= 1;
+          index += 2;
+        } else {
+          index += 1;
+        }
+      }
+      continue;
+    }
+
+    const dollarDelimiter = /^\$(?:[a-z_][a-z0-9_]*)?\$/i.exec(sql.slice(index));
+    if (dollarDelimiter) {
+      const delimiter = dollarDelimiter[0];
+      const end = sql.indexOf(delimiter, index + delimiter.length);
+      const tokenEnd = end === -1 ? sql.length : end + delimiter.length;
+      tokens.push(`D:${sql.slice(index, tokenEnd)}`);
+      index = tokenEnd;
+      continue;
+    }
+
+    if (sql[index] === '\'' || sql[index] === '"') {
+      const quote = sql[index];
+      const start = index;
+      index += 1;
+      while (index < sql.length) {
+        if (quote === '\'' && sql[index] === '\\' && index + 1 < sql.length) {
+          index += 2;
+        } else if (sql[index] === quote && sql[index + 1] === quote) {
+          index += 2;
+        } else if (sql[index] === quote) {
+          index += 1;
+          break;
+        } else {
+          index += 1;
+        }
+      }
+      tokens.push(`${quote === '\'' ? 'S' : 'Q'}:${sql.slice(start, index)}`);
+      continue;
+    }
+
+    const word = /^[a-z_$][a-z0-9_$]*/i.exec(sql.slice(index));
+    if (word) {
+      tokens.push(`W:${word[0].toLowerCase()}`);
+      index += word[0].length;
+      continue;
+    }
+
+    const number = /^\d+(?:\.\d+)?(?:e[+-]?\d+)?/i.exec(sql.slice(index));
+    if (number) {
+      tokens.push(`N:${number[0].toLowerCase()}`);
+      index += number[0].length;
+      continue;
+    }
+
+    const operator = /^[~!@#%^&|`?+\-*/<>=:]+/.exec(sql.slice(index));
+    if (operator) {
+      tokens.push(`O:${operator[0]}`);
+      index += operator[0].length;
+      continue;
+    }
+
+    tokens.push(`P:${sql[index]}`);
+    index += 1;
+  }
+
+  return tokens.join('\u001f');
 }
 
 function validateMigrationFiles(migrations) {
@@ -161,26 +270,71 @@ function validateAppliedMigrations(migrations, appliedMigrations) {
   });
 }
 
-function verifyBaselineMetadata({ tables, sequences = [], unexpectedRelations = [], columns, constraints, indexes }) {
+function verifyBaselineMetadata({
+  tables,
+  tableKinds,
+  sequences = [],
+  unexpectedRelations = [],
+  rlsEnabledRelations = [],
+  unexpectedTriggers = [],
+  unexpectedPolicies = [],
+  unexpectedRules = [],
+  columns,
+  constraints,
+  indexes
+}) {
   const errors = [];
   const expectedTables = Object.keys(BASELINE_COLUMNS);
-  const expectedSequences = ['cards_id_seq', 'decks_id_seq', 'reviews_id_seq'];
   const actualTables = new Set(tables);
-  const actualSequences = new Set(sequences);
+  const actualTableKinds = new Map(tableKinds.map(({ name, relkind }) => [name, relkind]));
+  const actualSequences = new Map(sequences.map(sequence => [sequence.name, sequence]));
 
   for (const table of expectedTables) {
     if (!actualTables.has(table)) errors.push(`missing table ${table}`);
+    else if (actualTableKinds.get(table) !== 'r') errors.push(`unexpected relation kind for table ${table}`);
   }
   for (const table of actualTables) {
     if (!expectedTables.includes(table)) errors.push(`unexpected table ${table}`);
   }
-  for (const sequence of expectedSequences) {
-    if (!actualSequences.has(sequence)) errors.push(`missing sequence ${sequence}`);
+  for (const name of Object.keys(BASELINE_SEQUENCES)) {
+    if (!actualSequences.has(name)) errors.push(`missing sequence ${name}`);
   }
-  for (const sequence of actualSequences) {
-    if (!expectedSequences.includes(sequence)) errors.push(`unexpected sequence ${sequence}`);
+  for (const name of actualSequences.keys()) {
+    if (!Object.hasOwn(BASELINE_SEQUENCES, name)) errors.push(`unexpected sequence ${name}`);
+  }
+  for (const [name, expected] of Object.entries(BASELINE_SEQUENCES)) {
+    const found = actualSequences.get(name);
+    if (!found) continue;
+    if (found.owner_table !== expected.table || found.owner_column !== expected.column
+      || found.increment_by !== '1' || found.start_value !== '1' || found.min_value !== '1'
+      || found.max_value !== '9223372036854775807' || found.cache_size !== '1'
+      || found.cycle !== false) {
+      errors.push(`sequence ownership or definition differs for ${name}`);
+    }
+    try {
+      const lastValue = BigInt(found.last_value);
+      const increment = BigInt(found.increment_by);
+      const minimumValue = BigInt(found.min_value);
+      const tableMaximum = found.table_max == null ? 0n : BigInt(found.table_max);
+      const nextValue = found.is_called ? lastValue + increment : lastValue;
+      if (lastValue < minimumValue || nextValue <= tableMaximum || nextValue > BigInt(found.max_value)) {
+        errors.push(`sequence state could conflict with ${expected.table}.${expected.column} for ${name}`);
+      }
+    } catch {
+      errors.push(`sequence state could not be verified for ${name}`);
+    }
   }
   for (const relation of unexpectedRelations) errors.push(`unexpected relation ${relation}`);
+  for (const relation of rlsEnabledRelations) errors.push(`row-level security enabled on ${relation}`);
+  for (const trigger of unexpectedTriggers) {
+    errors.push(`unexpected trigger ${trigger.name} on ${trigger.table_name}`);
+  }
+  for (const policy of unexpectedPolicies) {
+    errors.push(`unexpected row-level security policy ${policy.name} on ${policy.table_name}`);
+  }
+  for (const rule of unexpectedRules) {
+    errors.push(`unexpected rewrite rule ${rule.name} on ${rule.table_name}`);
+  }
 
   const actualColumns = new Map();
   for (const column of columns) {
@@ -190,13 +344,19 @@ function verifyBaselineMetadata({ tables, sequences = [], unexpectedRelations = 
 
   for (const [table, expectedColumns] of Object.entries(BASELINE_COLUMNS)) {
     const foundColumns = actualColumns.get(table) || new Map();
-    for (const [name, [type, nullable, identity = false]] of Object.entries(expectedColumns)) {
+    for (const [name, [type, nullable, defaultValue, identityGeneration = null]] of Object.entries(expectedColumns)) {
       const found = foundColumns.get(name);
+      const typeModifiers = BASELINE_COLUMN_MODIFIERS[type] || {};
       if (!found) {
         errors.push(`missing column ${table}.${name}`);
       } else if (found.data_type !== type
         || (found.is_nullable === 'YES') !== nullable
-        || (found.is_identity === 'YES') !== identity) {
+        || (found.is_identity === 'YES') !== Boolean(identityGeneration)
+        || (found.identity_generation || null) !== identityGeneration
+        || found.is_generated !== 'NEVER'
+        || found.generation_expression !== null
+        || normalizeSql(found.column_default) !== normalizeSql(defaultValue)
+        || Object.entries(typeModifiers).some(([field, expectedValue]) => found[field] !== expectedValue)) {
         errors.push(`column definition differs for ${table}.${name}`);
       }
     }
@@ -214,24 +374,31 @@ function verifyBaselineMetadata({ tables, sequences = [], unexpectedRelations = 
     if (!found) {
       errors.push(`missing constraint ${name}`);
     } else if (found.contype !== type
-      || !definitions.every(definition => normalizeSql(found.definition).includes(normalizeSql(definition)))) {
+      || normalizeSql(found.definition) !== normalizeSql(definitions[0])) {
       errors.push(`constraint definition differs for ${name}`);
     }
   }
 
-  const actualIndexes = new Map(indexes.map(index => [index.indexname, index.indexdef]));
+  const actualIndexes = new Map(indexes.map(index => [index.name, index]));
   for (const name of actualIndexes.keys()) {
     if (!Object.hasOwn(BASELINE_INDEXES, name)) errors.push(`unexpected index ${name}`);
   }
-  for (const [name, [uniqueness, table, definition]] of Object.entries(BASELINE_INDEXES)) {
+  for (const [name, expected] of Object.entries(BASELINE_INDEXES)) {
     const found = actualIndexes.get(name);
     if (!found) {
       errors.push(`missing index ${name}`);
     } else {
-      const normalized = normalizeSql(found);
-      const isUnique = normalized.startsWith('createuniqueindex');
-      const expectedDefinition = normalizeSql(`.${table} using btree ${definition}`);
-      if (isUnique !== (uniqueness === 'unique') || !normalized.includes(expectedDefinition)) {
+      const actualKeys = found.keys.map(normalizeSql);
+      const expectedKeys = expected.keys.map(normalizeSql);
+      if (found.table_name !== expected.table || found.access_method !== 'btree'
+        || found.is_unique !== Boolean(expected.unique) || found.is_primary !== Boolean(expected.primary)
+        || found.is_valid !== true || found.is_ready !== true
+        || (expected.unique && found.is_immediate !== true)
+        || found.nulls_not_distinct !== Boolean(expected.nullsNotDistinct)
+        || found.options !== null
+        || found.predicate !== null
+        || actualKeys.length !== expectedKeys.length
+        || actualKeys.some((key, index) => key !== expectedKeys[index])) {
         errors.push(`index definition differs for ${name}`);
       }
     }
@@ -253,15 +420,19 @@ async function getRelations(client) {
 }
 
 async function verifyBaseline(client) {
+  const schemaResult = await client.query('SELECT current_schema() AS schema_name');
+  const schemaName = schemaResult.rows[0].schema_name;
   const relationsResult = await client.query(`
-      SELECT c.relname AS name, c.relkind
+      SELECT c.relname AS name, c.relkind, c.relrowsecurity, c.relforcerowsecurity
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
       WHERE n.nspname = current_schema() AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f')
       ORDER BY c.relname
     `);
   const columnsResult = await client.query(`
-      SELECT table_name, column_name, data_type, is_nullable, is_identity
+      SELECT table_name, column_name, data_type, is_nullable, is_identity,
+        identity_generation, is_generated, generation_expression, column_default,
+        character_maximum_length, datetime_precision
       FROM information_schema.columns
       WHERE table_schema = current_schema()
     `);
@@ -272,24 +443,152 @@ async function verifyBaseline(client) {
         AND contype <> 'n'
     `);
   const indexesResult = await client.query(`
-      SELECT indexname, indexdef
-      FROM pg_indexes
-      WHERE schemaname = current_schema()
+      SELECT index_class.relname AS name,
+        table_class.relname AS table_name,
+        access_method.amname AS access_method,
+        index_metadata.indisunique AS is_unique,
+        index_metadata.indisprimary AS is_primary,
+        index_metadata.indisvalid AS is_valid,
+        index_metadata.indisready AS is_ready,
+        index_metadata.indimmediate AS is_immediate,
+        COALESCE((to_jsonb(index_metadata)->>'indnullsnotdistinct')::boolean, false) AS nulls_not_distinct,
+        pg_get_expr(index_metadata.indpred, index_metadata.indrelid, true) AS predicate,
+        index_class.reloptions AS options,
+        key_definition.position,
+        pg_get_indexdef(index_metadata.indexrelid, key_definition.position, true) AS key_definition
+      FROM pg_index AS index_metadata
+      JOIN pg_class AS index_class ON index_class.oid = index_metadata.indexrelid
+      JOIN pg_class AS table_class ON table_class.oid = index_metadata.indrelid
+      JOIN pg_namespace AS namespace ON namespace.oid = table_class.relnamespace
+      JOIN pg_am AS access_method ON access_method.oid = index_class.relam
+      CROSS JOIN LATERAL generate_series(1, index_metadata.indnatts) AS key_definition(position)
+      WHERE namespace.nspname = current_schema()
+      ORDER BY index_class.relname, key_definition.position
+    `);
+  const sequenceResult = await client.query(`
+      SELECT sequence_class.relname AS name,
+        owner_table.relname AS owner_table,
+        owner_column.attname AS owner_column,
+        sequence_metadata.seqstart::text AS start_value,
+        sequence_metadata.seqincrement::text AS increment_by,
+        sequence_metadata.seqmin::text AS min_value,
+        sequence_metadata.seqmax::text AS max_value,
+        sequence_metadata.seqcache::text AS cache_size,
+        sequence_metadata.seqcycle AS cycle
+      FROM pg_class AS sequence_class
+      JOIN pg_namespace AS namespace ON namespace.oid = sequence_class.relnamespace
+      JOIN pg_sequence AS sequence_metadata ON sequence_metadata.seqrelid = sequence_class.oid
+      LEFT JOIN pg_depend AS ownership
+        ON ownership.classid = 'pg_class'::regclass
+        AND ownership.objid = sequence_class.oid
+        AND ownership.refclassid = 'pg_class'::regclass
+        AND ownership.deptype = 'i'
+      LEFT JOIN pg_class AS owner_table ON owner_table.oid = ownership.refobjid
+      LEFT JOIN pg_attribute AS owner_column
+        ON owner_column.attrelid = ownership.refobjid
+        AND owner_column.attnum = ownership.refobjsubid
+      WHERE namespace.nspname = current_schema()
+        AND sequence_class.relkind = 'S'
+      ORDER BY sequence_class.relname
+    `);
+  const triggersResult = await client.query(`
+      SELECT trigger_metadata.tgname AS name, relation.relname AS table_name
+      FROM pg_trigger AS trigger_metadata
+      JOIN pg_class AS relation ON relation.oid = trigger_metadata.tgrelid
+      JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = current_schema()
+        AND NOT trigger_metadata.tgisinternal
+      ORDER BY relation.relname, trigger_metadata.tgname
+    `);
+  const policiesResult = await client.query(`
+      SELECT policy_metadata.polname AS name, relation.relname AS table_name
+      FROM pg_policy AS policy_metadata
+      JOIN pg_class AS relation ON relation.oid = policy_metadata.polrelid
+      JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = current_schema()
+      ORDER BY relation.relname, policy_metadata.polname
+    `);
+  const rulesResult = await client.query(`
+      SELECT rewrite_metadata.rulename AS name, relation.relname AS table_name
+      FROM pg_rewrite AS rewrite_metadata
+      JOIN pg_class AS relation ON relation.oid = rewrite_metadata.ev_class
+      JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = current_schema()
+        AND rewrite_metadata.rulename <> '_RETURN'
+      ORDER BY relation.relname, rewrite_metadata.rulename
     `);
   const tables = relationsResult.rows.filter(row => ['r', 'p'].includes(row.relkind)).map(row => row.name);
-  const sequences = relationsResult.rows.filter(row => row.relkind === 'S').map(row => row.name);
+  const sequences = [];
+  for (const sequence of sequenceResult.rows) {
+    if (Object.hasOwn(BASELINE_SEQUENCES, sequence.name)
+      && typeof sequence.owner_table === 'string'
+      && typeof sequence.owner_column === 'string') {
+      const qualifiedSequence = `${quoteIdentifier(schemaName)}.${quoteIdentifier(sequence.name)}`;
+      const { rows: stateRows } = await client.query(
+        `SELECT last_value::text AS last_value, is_called FROM ${qualifiedSequence}`
+      );
+      const ownerTable = quoteIdentifier(sequence.owner_table);
+      const ownerColumn = quoteIdentifier(sequence.owner_column);
+      const { rows: maximumRows } = await client.query(
+        `SELECT max(${ownerColumn})::text AS table_max FROM ${quoteIdentifier(schemaName)}.${ownerTable}`
+      );
+      sequence.last_value = stateRows[0].last_value;
+      sequence.is_called = stateRows[0].is_called;
+      sequence.table_max = maximumRows[0].table_max;
+    }
+    sequences.push(sequence);
+  }
   const unexpectedRelations = relationsResult.rows
     .filter(row => !['r', 'p', 'S'].includes(row.relkind))
     .map(row => row.name);
+  const rlsEnabledRelations = relationsResult.rows
+    .filter(row => row.relrowsecurity || row.relforcerowsecurity)
+    .map(row => row.name);
+  const indexes = [];
+  for (const row of indexesResult.rows) {
+    let index = indexes.find(item => item.name === row.name);
+    if (!index) {
+      index = {
+        name: row.name,
+        table_name: row.table_name,
+        access_method: row.access_method,
+        is_unique: row.is_unique,
+        is_primary: row.is_primary,
+        is_valid: row.is_valid,
+        is_ready: row.is_ready,
+        is_immediate: row.is_immediate,
+        nulls_not_distinct: row.nulls_not_distinct,
+        options: row.options,
+        predicate: row.predicate,
+        keys: []
+      };
+      indexes.push(index);
+    }
+    index.keys.push(row.key_definition);
+  }
   const errors = verifyBaselineMetadata({
     tables,
+    tableKinds: relationsResult.rows
+      .filter(row => ['r', 'p'].includes(row.relkind))
+      .map(({ name, relkind }) => ({ name, relkind })),
     sequences,
     unexpectedRelations,
+    rlsEnabledRelations,
+    unexpectedTriggers: triggersResult.rows,
+    unexpectedPolicies: policiesResult.rows,
+    unexpectedRules: rulesResult.rows,
     columns: columnsResult.rows,
     constraints: constraintsResult.rows,
-    indexes: indexesResult.rows
+    indexes
   });
   return { matches: errors.length === 0, errors, tables };
+}
+
+function quoteIdentifier(value) {
+  if (typeof value !== 'string' || !value) {
+    throw new Error('Could not safely inspect a schema identifier.');
+  }
+  return `"${value.replace(/"/g, '""')}"`;
 }
 
 async function hasMigrationTable(client) {

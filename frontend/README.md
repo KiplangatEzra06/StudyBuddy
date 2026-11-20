@@ -12,7 +12,7 @@ The frontend is a native JavaScript ES-module application with no build step. Ex
   - `tutor-sources.js` handles study-material indexing and retrieval; `tutor-markdown.js` renders safe Tutor replies.
   - `backup-data.js` and `calendar-data.js` are compatibility wrappers around shared pure-data helpers.
 - `services/` contains the same-origin API client, IndexedDB storage, and assignment-brief API adapter.
-- `shared/` contains the single mutable application state object, event bus, shared data helpers, DOM/format/file utilities, Markdown rendering, common controls, pagination, constants, and undo behavior.
+- `shared/` contains the single mutable application state object, event bus, shared data helpers (including Tutor mode/request helpers), DOM/format/file utilities, Markdown rendering, common controls, pagination, constants, and undo behavior.
 
 Features do not import other features. Cross-feature requests use `shared/bus.js` or callbacks passed by the bootstrap. Shared helpers belong in `shared/`.
 

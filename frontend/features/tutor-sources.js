@@ -9,8 +9,11 @@ export function init(deps) { dependencies = deps; }
 export function renderTutorScopeOptions() {
   const select = $('tutor-study-scope');
   if (!select) return;
-  const current = select.value || 'all';
-  const options = ['<option value="all">All material</option>'];
+  const current = select.value || 'current';
+  const options = [
+    '<option value="current">Current context (priority)</option>',
+    '<option value="topic">Topic / general knowledge</option>'
+  ];
   const courses = [...new Set([
     ...dependencies.getDocuments().map(item => item.course),
     ...dependencies.getNotes().map(item => item.tag),
@@ -23,7 +26,7 @@ export function renderTutorScopeOptions() {
     options.push(`<option value="assignment:${dependencies.escapeHtml(item.id)}">Assignment: ${dependencies.escapeHtml(item.title || 'Untitled assignment')}</option>`);
   });
   select.innerHTML = options.join('');
-  select.value = [...select.options].some(option => option.value === current) ? current : 'all';
+  select.value = [...select.options].some(option => option.value === current) ? current : 'current';
   document.querySelectorAll('select').forEach(dependencies.syncCustomSelect);
 }
 
@@ -119,38 +122,103 @@ export function updateStudyMaterialIndex() {
   }]);
 }
 
+export function chooseTutorContext({ selectedPassage, openDocument, studySet, scope }) {
+  const selectedScope = typeof scope === 'string' ? scope : 'current';
+  if (selectedPassage) return { type: 'selected_passage', ...selectedPassage };
+  if (openDocument) return { type: 'open_document', ...openDocument };
+  if (studySet) return { type: 'study_set', ...studySet };
+  if (selectedScope === 'topic') return { type: 'topic' };
+  if (selectedScope.startsWith('document:')) {
+    return { type: 'document', sourceId: selectedScope.slice('document:'.length) };
+  }
+  if (selectedScope.startsWith('assignment:')) {
+    return { type: 'assignment', sourceId: selectedScope.slice('assignment:'.length) };
+  }
+  if (selectedScope.startsWith('course:')) {
+    return { type: 'course', course: selectedScope.slice('course:'.length) };
+  }
+  return { type: 'topic' };
+}
+
+export function filterTutorContextChunks(context, chunks) {
+  return chunks.filter(chunk => {
+    if (context.type === 'open_document') {
+      return chunk.type === 'document' && String(chunk.sourceId) === String(context.sourceId);
+    }
+    if (context.type === 'study_set') {
+      return chunk.type === 'card' && context.sourceIds.includes(String(chunk.sourceId));
+    }
+    if (context.type === 'document') {
+      return chunk.type === 'document' && String(chunk.sourceId) === context.sourceId;
+    }
+    if (context.type === 'assignment') {
+      return chunk.type === 'assignment' && String(chunk.sourceId) === context.sourceId;
+    }
+    if (context.type === 'course') return chunk.course === context.course;
+    return false;
+  });
+}
+
 function tokenizeStudyText(text) {
   return String(text || '').toLocaleLowerCase().match(/[\p{L}\p{N}]{2,}/gu) || [];
 }
 
-export function retrieveStudyReferences(question) {
+export function resolveTutorContext(question) {
   updateStudyMaterialIndex();
   const queryTerms = [...new Set(tokenizeStudyText(question))];
-  if (!queryTerms.length) return [];
-  const query = $('tutor-study-scope')?.value || 'all';
-  const includePlanning = /\b(class|classes|course|schedule|assignment|assignments|deadline|due|progress|timer|focus|study time|session)\b/i.test(question);
-  const scopedAssignmentId = query.startsWith('assignment:') ? query.slice('assignment:'.length) : '';
-  const allChunks = [...state.studyMaterialIndex.values()].flatMap(entry => entry.chunks);
-  const assignmentTitleMatches = new Map();
-  allChunks.filter(chunk => chunk.type === 'assignment').forEach(chunk => {
-    const overlap = tokenizeStudyText(chunk.title).filter(term => queryTerms.includes(term)).length;
-    if (overlap) assignmentTitleMatches.set(chunk.sourceId, Math.max(assignmentTitleMatches.get(chunk.sourceId) || 0, overlap));
+  const scope = $('tutor-study-scope')?.value || 'current';
+  const openDocument = dependencies.getDocuments().find(item => item.id === state.currentPreviewDocId);
+  const savedPassage = state.tutorSelectedPassage;
+  const hasSavedPassage = typeof savedPassage?.text === 'string' && savedPassage.text.trim();
+  const selectedPassage = hasSavedPassage && (
+    savedPassage.sourceType === 'note'
+    || savedPassage.documentId === openDocument?.id
+  ) ? savedPassage : null;
+  const studySet = $('panel-cards')?.classList.contains('studying') && state.studyDeck.length
+    ? { sourceIds: state.studyDeck.map(card => String(card.id)), title: state.studyDeckName || 'Current study set' }
+    : null;
+  const context = chooseTutorContext({
+    selectedPassage,
+    openDocument: openDocument ? { sourceId: openDocument.id, title: openDocument.title } : null,
+    studySet,
+    scope
   });
-  const candidates = allChunks
-    .filter(chunk => {
-      if (scopedAssignmentId) return chunk.type === 'assignment' && chunk.sourceId === scopedAssignmentId;
-      if (query.startsWith('course:') && chunk.course !== query.slice(7)) return false;
-      if (query.startsWith('document:')) {
-        const documentId = query.slice(9);
-        return (chunk.type === 'document' && chunk.sourceId === documentId)
-          || (chunk.type === 'note' && dependencies.getNotes().find(item => item.id === chunk.sourceId)?.sourceDocumentId === documentId)
-          || (chunk.type === 'card' && dependencies.getCards().find(item => item.id === chunk.sourceId)?.sourceDocumentId === documentId);
-      }
-      if (!includePlanning && ['class', 'session'].includes(chunk.type)) return false;
-      if (!includePlanning && chunk.type === 'assignment'
-        && !assignmentTitleMatches.has(chunk.sourceId)) return false;
-      return true;
-    });
+  if (context.type === 'document' && !context.title) {
+    context.title = dependencies.getDocuments().find(item => String(item.id) === context.sourceId)?.title || 'Document';
+  } else if (context.type === 'assignment' && !context.title) {
+    context.title = dependencies.getAssignments().find(item => String(item.id) === context.sourceId)?.title || 'Assignment';
+  }
+  if (context.type === 'selected_passage') {
+    const document = openDocument;
+    return {
+      type: context.type,
+      label: getTutorContextLabel(context),
+      references: [{
+        type: context.sourceType || 'document',
+        title: context.title || document?.title,
+        course: context.course || document?.course || '',
+        sourceId: context.sourceId || context.documentId,
+        sectionLabel: context.sourceType === 'note'
+          ? 'Selected note'
+          : `Page ${context.page} selected passage`,
+        text: context.text.slice(0, 6000)
+      }]
+    };
+  }
+  if (!queryTerms.length) {
+    const hasQuestion = typeof question === 'string' && Boolean(question.trim());
+    return {
+      type: context.type,
+      label: getTutorContextLabel(context, hasQuestion ? false : undefined),
+      references: []
+    };
+  }
+
+  const allChunks = [...state.studyMaterialIndex.values()].flatMap(entry => entry.chunks);
+  const candidates = filterTutorContextChunks(context, allChunks);
+  if (!candidates.length) {
+    return { type: context.type, label: getTutorContextLabel(context, false), references: [] };
+  }
   const documentFrequency = new Map();
   candidates.forEach(chunk => {
     const terms = new Set(tokenizeStudyText(`${chunk.title} ${chunk.course} ${chunk.text}`));
@@ -173,44 +241,60 @@ export function retrieveStudyReferences(question) {
     }, 0);
     return { chunk, score };
   }).filter(item => item.score > 0).sort((a, b) => b.score - a.score);
-  const priorityAssignments = [...assignmentTitleMatches.entries()]
-    .sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])))
-    .flatMap(([sourceId]) => ranked
-      .filter(item => item.chunk.type === 'assignment' && item.chunk.sourceId === sourceId)
-      .slice(0, 4)
-      .map(item => item.chunk)
-      .sort((a, b) => a.chunkIndex - b.chunkIndex));
-  const priorityAssignmentIds = new Set(priorityAssignments.map(chunk => chunk.sourceId));
   const references = [];
   const seen = new Set();
-  const assignmentCounts = new Map();
   let usedCharacters = 0;
   const addReference = chunk => {
     const key = `${chunk.type}:${chunk.sourceId}`;
     const text = chunk.text.slice(0, 900);
-    if (chunk.type === 'assignment') {
-      const count = assignmentCounts.get(chunk.sourceId) || 0;
-      if (count >= 4 || usedCharacters + text.length > 7000 || references.length >= 8) return;
-      assignmentCounts.set(chunk.sourceId, count + 1);
-    } else {
-      if (seen.has(key) || usedCharacters + text.length > 7000 || references.length >= 8) return;
-      seen.add(key);
-    }
+    if (seen.has(key) || usedCharacters + text.length > 7000 || references.length >= 8) return;
+    seen.add(key);
     references.push({
       type: chunk.type,
       title: chunk.title,
       course: chunk.course,
       ...(chunk.type === 'progress' ? {} : { sourceId: chunk.sourceId }),
+      sectionLabel: chunk.type === 'card' ? 'Flashcard' : 'Retrieved excerpt',
       text
     });
     usedCharacters += text.length;
   };
-  priorityAssignments.forEach(addReference);
-  ranked.forEach(({ chunk }) => {
-    if (chunk.type === 'assignment' && priorityAssignmentIds.has(chunk.sourceId)) return;
-    addReference(chunk);
-  });
-  return references;
+  ranked.forEach(({ chunk }) => addReference(chunk));
+  return {
+    type: context.type,
+    label: getTutorContextLabel(context, references.length > 0),
+    references
+  };
+}
+
+function getTutorContextLabel(context, hasReferences) {
+  if (context.type === 'selected_passage') {
+    if (context.sourceType === 'note') return `Using selected note "${context.title}".`;
+    return `Using selected passage from "${context.title}" (page ${context.page}).`;
+  }
+  const contextName = context.type === 'open_document'
+    ? `open document "${context.title}"`
+    : context.type === 'study_set'
+      ? `study set "${context.title}"`
+      : context.type === 'document'
+        ? `selected document "${context.title || 'Document'}"`
+        : context.type === 'assignment'
+          ? `selected assignment "${context.title || 'Assignment'}"`
+          : context.type === 'course'
+            ? `selected course "${context.course}"`
+            : '';
+  if (contextName && hasReferences === undefined) {
+    return `${contextName[0].toUpperCase()}${contextName.slice(1)} is the active context; relevant excerpts will be selected for each question.`;
+  }
+  if (contextName && hasReferences === false) {
+    return `No relevant excerpt was found in the ${contextName}; answering from the question topic and general knowledge.`;
+  }
+  if (contextName) return `Using the ${contextName}.`;
+  return 'Using the question topic and general knowledge; no study materials were selected.';
+}
+
+export function retrieveStudyReferences(question) {
+  return resolveTutorContext(question).references;
 }
 
 export function addMsg(role, text, container = $('chat-log'), messageData = {}) {
@@ -218,6 +302,8 @@ export function addMsg(role, text, container = $('chat-log'), messageData = {}) 
   if (empty) empty.remove();
   const div = document.createElement('div');
   div.className = 'msg ' + role;
+  div.tabIndex = -1;
+  if (typeof messageData.id === 'string') div.dataset.messageId = messageData.id;
   if (role === 'user') {
     const content = document.createElement('div');
     content.className = 'user-content';
@@ -358,6 +444,26 @@ function addTutorAnswerTable(answerTable, messageData, message) {
 
 export function addAssistantMsg(text, sources = [], container = $('chat-log'), messageData = {}) {
   const message = addMsg('assistant', text, container, messageData);
+  if (messageData.contextLabel) {
+    const context = document.createElement('span');
+    context.className = 'message-context-label';
+    context.dataset.grounding = messageData.grounding
+      || (messageData.grounded === false ? 'general' : 'material');
+    context.textContent = messageData.contextLabel;
+    const mode = document.createElement('span');
+    mode.className = 'message-mode-label';
+    mode.textContent = messageData.mode
+      ? `${messageData.mode[0].toUpperCase()}${messageData.mode.slice(1)}`
+      : 'Study';
+    context.appendChild(mode);
+    if (messageData.assessmentTitle) {
+      const assessment = document.createElement('span');
+      assessment.className = 'message-assessment-label';
+      assessment.textContent = ` · Assessment: ${messageData.assessmentTitle}`;
+      context.appendChild(assessment);
+    }
+    message.prepend(context);
+  }
   addTutorAnswerTable(messageData.answerTable, messageData, message);
   if (sources.length) {
     const details = document.createElement('details');
@@ -367,16 +473,35 @@ export function addAssistantMsg(text, sources = [], container = $('chat-log'), m
     const list = document.createElement('ul');
     sources.forEach(source => {
       const item = document.createElement('li');
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'source-open';
-      button.dataset.sourceType = source.type === 'doc' ? 'document' : source.type;
-      button.dataset.sourceId = source.sourceId || '';
       const label = source.type === 'document' || source.type === 'doc' ? 'Doc'
         : source.type === 'card' ? 'Card'
           : source.type.charAt(0).toUpperCase() + source.type.slice(1);
-      button.textContent = source.title ? `[${label}: ${source.title}]` : `[${label}]`;
-      item.appendChild(button);
+      const sourceLabel = `${label}: ${source.title || 'Untitled source'}`;
+      if (source.available === true && source.sourceId) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'source-open';
+        button.dataset.sourceType = source.type === 'doc' ? 'document' : source.type;
+        button.dataset.sourceId = source.sourceId;
+        button.textContent = sourceLabel;
+        item.appendChild(button);
+      } else if (source.type === 'suggested_reading') {
+        const suggestion = document.createElement('span');
+        suggestion.className = 'citation-suggestion';
+        suggestion.textContent = `${sourceLabel} (suggestion only; no verified link)`;
+        item.appendChild(suggestion);
+      } else {
+        const unavailable = document.createElement('span');
+        unavailable.className = 'citation-unavailable';
+        unavailable.textContent = `${sourceLabel} — source could not be opened`;
+        item.appendChild(unavailable);
+      }
+      if (source.detail || source.location) {
+        const location = document.createElement('span');
+        location.className = 'citation-location';
+        location.textContent = source.location || source.detail;
+        item.appendChild(location);
+      }
       list.appendChild(item);
     });
     details.append(summary, list);
@@ -389,7 +514,11 @@ export function addAssistantMsg(text, sources = [], container = $('chat-log'), m
     retry.type = 'button';
     retry.className = 'btn btn-secondary btn-sm';
     retry.textContent = 'Retry';
-    retry.addEventListener('click', () => dependencies.sendChat(messageData.retry, messageData.timestamp));
+    retry.addEventListener('click', () => dependencies.sendChat(
+      messageData.retry,
+      messageData.timestamp,
+      { mode: messageData.mode }
+    ));
     retryRow.append(retry);
     message.append(retryRow);
     return message;
@@ -406,7 +535,23 @@ export function addAssistantMsg(text, sources = [], container = $('chat-log'), m
       }
     }],
     ['Save to notes', '?', async () => {
-      emit('tutor:save-note', { question: messageData.question, text });
+      emit('tutor:save-note', {
+        question: messageData.question,
+        text,
+        provenance: {
+          conversationId: messageData.conversationId || messageData.contextSnapshot?.conversationId || null,
+          messageId: messageData.id || null,
+          mode: messageData.mode || null,
+          contextLabel: messageData.contextLabel || null,
+          sources: (messageData.sources || []).map(source => ({
+            type: source.type,
+            title: source.title,
+            sourceId: source.sourceId || null,
+            location: source.location || source.detail || null,
+            available: source.available === true
+          }))
+        }
+      });
     }],
     ['Make flashcard', '?', async () => {
       emit('flashcards:save-record', {

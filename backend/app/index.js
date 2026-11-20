@@ -27,6 +27,7 @@ const createAssignmentBriefRouter = require('../routes/assignment-briefs');
 const createAiRouter = require('../routes/ai');
 const createCardsRouter = require('../routes/cards');
 const createReviewRouter = require('../routes/review');
+const createLearningStudioRouter = require('../routes/learning-studio');
 
 const app = express();
 
@@ -114,6 +115,7 @@ app.use('/api/assignments', createAssignmentBriefRouter());
 app.use(createAiRouter());
 app.use(createCardsRouter());
 app.use(createReviewRouter());
+app.use(createLearningStudioRouter());
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'API endpoint not found.' });
 });

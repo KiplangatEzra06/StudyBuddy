@@ -14,8 +14,8 @@ import { init as initQuiz, quizFromNote } from '../features/quiz.js';
 import { init as initTimer, renderTimer } from '../features/timer.js';
 import { init as initDashboard, renderDashboard } from '../features/dashboard.js';
 import { init as initProgress, loadProgressDeckStats, renderProgress, renderProgressWeakDecks } from '../features/progress.js';
-import { init as initTutor, loadTutorConversations, persistTutorConversations, renderTutorChatPage, renderTutorOverview, setChatRequestStatus } from '../features/tutor.js';
-import { addMsg, addAssistantMsg, init as initTutorSources, renderTutorScopeOptions, updateStudyMaterialIndex, retrieveStudyReferences } from '../features/tutor-sources.js';
+import { init as initTutor, loadTutorConversations, persistTutorConversations, renderTutorChatPage, renderTutorOverview, setChatRequestStatus, endTutorAssessmentIfActive } from '../features/tutor.js';
+import { addMsg, addAssistantMsg, init as initTutorSources, renderTutorScopeOptions, updateStudyMaterialIndex, resolveTutorContext } from '../features/tutor-sources.js';
 import { init as initFlashcards, flashcardApi, importFlashcardRecords, loadFlashcardsFromServer, renderCardFilters, renderCardList, renderDeckBar, renderFlashcardSourceOptions, refreshFlashcardData, renderFlashcardDeckSelectors, renderFlashcardDeckSummary, setFlashcardsView, updateFlashcardDueBadge, loadFlashcardSourceText } from '../features/flashcards.js';
 import { init as initLearning, loadLearningReview, loadLearningStats } from '../features/learning.js';
 import { init as initNotes, initializeNoteCleanup, initializeNotebooks, renderNotes, selectNote } from '../features/notes.js';
@@ -160,7 +160,7 @@ function initializeFeatures() {
   });
   initTutor({
     initTutorSources,
-    retrieveStudyReferences,
+    resolveTutorContext,
     addMsg,
     addAssistantMsg,
     getDocuments: () => state.documents,
@@ -280,12 +280,44 @@ function initializeFeatures() {
   onBus('notes:ask-tutor', ({ note }) => {
     if (!note) return;
     activatePage('tutor');
+    state.tutorSelectedPassage = {
+      sourceType: 'note',
+      sourceId: note.id,
+      title: note.title || 'Untitled note',
+      course: note.tag || '',
+      text: String(note.body || '').slice(0, 6000)
+    };
+    $('tutor-context-status').textContent = `Selected note "${note.title || 'Untitled note'}" will be used first.`;
     $('tutor-use-material').checked = true;
     localStorage.setItem(TUTOR_MATERIAL_KEY, 'true');
     $('settings-tutor-material').checked = true;
-    $('tutor-study-scope').value = 'all';
+    $('tutor-study-scope').value = 'current';
     $('chat-input').value = `Help me understand the main ideas in my note "${note.title || 'Untitled note'}".`;
     $('chat-input').focus();
+  });
+  onBus('tutor:open-message', async ({ conversationId, messageId }) => {
+    const conversation = state.tutorConversations.find(item => item.id === conversationId);
+    if (!conversation) {
+      setChatRequestStatus('The source Tutor conversation is unavailable on this device.');
+      return;
+    }
+    await endTutorAssessmentIfActive(conversation.id);
+    activatePage('tutor');
+    state.activeTutorConversationId = conversation.id;
+    state.tutorChatHistory = conversation.messages;
+    localStorage.setItem('studybuddy-active-conversation', conversation.id);
+    renderTutorChatPage();
+    requestAnimationFrame(() => {
+      const sourceMessage = messageId
+        ? $('chat-log').querySelector(`[data-message-id="${CSS.escape(messageId)}"]`)
+        : null;
+      if (sourceMessage) {
+        sourceMessage.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        sourceMessage.focus({ preventScroll: true });
+      } else {
+        setChatRequestStatus('The source answer is unavailable in this conversation.');
+      }
+    });
   });
   onBus('flashcards:create-from-mistakes', async ({ records, onComplete, onError }) => {
     try {
