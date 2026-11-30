@@ -12,14 +12,15 @@ Read these before you start any task, in this order:
 
 ## Working rules
 
-- No build step. Frontend files are native ES modules served from `/frontend`.
-- Feature modules must not import each other. Use `frontend/shared/bus.js` or
-  callbacks passed into `init(deps)`.
-- No new dependencies and no database schema changes unless the task says so.
-  If you think one is needed, stop and ask.
-- AI prompts live in `backend/config/prompts.js`. Keep the API request and
-  response shapes unchanged unless the task says otherwise.
-- After every change run `npm test` and `node --check` on each touched file.
+- The frontend is React/TypeScript under `src/`, built with Vite. Keep page-level
+  UI in `src/app/pages/` and shared UI in `src/app/components/`.
+- The TypeScript API is under `server/`; database schema and migrations are
+  managed by Prisma under `prisma/`.
+- Avoid adding dependencies or making database schema changes unless the task
+  requires them. Ask before an irreversible or data-destructive migration.
+- Preserve existing API behavior unless the task explicitly changes it.
+- Run the smallest relevant validation, then `npm run typecheck` and
+  `npm run build` for frontend/server changes.
 - Never commit secrets (`.env`, API keys, password hashes).
 - If something is ambiguous, stop and ask instead of guessing.
 - Work in small steps and report: files changed, behaviour preserved, issues

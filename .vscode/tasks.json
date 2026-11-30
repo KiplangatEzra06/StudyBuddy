@@ -2,37 +2,6 @@
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "Run StudyBuddy test suite",
-			"type": "shell",
-			"command": "npm",
-			"args": [
-				"test"
-			],
-			"isBackground": false,
-			"problemMatcher": [],
-			"group": "test"
-		},
-		{
-			"label": "Validate StudyBuddy Phase 1B",
-			"type": "shell",
-			"command": "node --test test/tutor-mode.test.mjs test/services.test.js",
-			"args": [],
-			"isBackground": false,
-			"problemMatcher": [],
-			"group": "test"
-		},
-		{
-			"label": "Run StudyBuddy full tests",
-			"type": "shell",
-			"command": "npm",
-			"args": [
-				"test"
-			],
-			"isBackground": false,
-			"problemMatcher": [],
-			"group": "test"
-		},
-		{
 			"label": "Check git diff and status",
 			"type": "shell",
 			"command": "git",

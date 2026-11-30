@@ -1,3 +1,0 @@
--- Compatibility pointer: the authoritative initial schema is frozen at
--- db/migrations/0001_initial_schema.sql. Apply changes only as new numbered
--- migrations through `npm run migrate`; do not execute this file directly.

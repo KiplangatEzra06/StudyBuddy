@@ -4,6 +4,33 @@
 
 **Purpose:** Maintain a chronological record of implementation, decisions, defects, and releases.
 
+## 2026-11-30 — Remove tests for retired implementation
+
+**Status:** Implemented and verified.
+
+- Removed the remaining test directory and `npm test` script because its tests targeted the retired `backend/` and `frontend/` JavaScript application rather than the current React/TypeScript app.
+- Updated the root README, backend notice, and architecture verification commands to match the available scripts.
+- Verification: `npm run typecheck` and `npm run build` passed. No automated test suite currently exists for the active implementation.
+
+## 2026-11-30 — Remove unused JavaScript backend and tooling
+
+**Status:** Implemented and verified.
+
+- Removed the retired JavaScript backend, database migration runner and migration files, password-hash script, and old root server entrypoint. The active runtime is the TypeScript API under `server/`.
+- Removed dependencies used only by the retired backend or test suite, and trimmed `.env.example` to settings consumed by the current application.
+- Preserved historical audit and implementation documents; they record the previous stack and are not executable app files.
+- Verification: `npm run typecheck`, `npm run build`, `npx prisma validate`, and `npm ls --depth=0` passed. All TypeScript runtime modules are reachable from the Vite/API entrypoints; no JavaScript source files remain outside dependencies.
+- Runtime checks passed for the API and Vite app. `npm audit --omit=dev` reports four high-severity findings in Prisma's transitive configuration dependencies; no major Prisma upgrade was attempted as part of file cleanup.
+
+## 2026-11-30 — Remove legacy browser frontend
+
+**Status:** Implemented and verified.
+
+- Removed the remaining `frontend/` native JavaScript modules and obsolete tests that imported them. The React/TypeScript application under `src/` is the active UI.
+- Updated the current architecture and contributor guidance to describe Vite, React, TypeScript, and Prisma.
+- Confirmed no current source, test, or package references remain to the removed frontend directory.
+- Verification: `npm test` passed 82 tests with 2 database tests skipped; `npm run typecheck` and `npm run build` passed.
+
 ## 2026-11-20 — Phase 1D verification and limited remediation
 
 **Status:** Partially implemented and Unverified. The commit gate is not met; no database migration or commit was performed.

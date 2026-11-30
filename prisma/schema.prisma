@@ -1,0 +1,335 @@
+// Prisma schema for StudyBuddy on PostgreSQL.
+// Migrations own the schema; the API issues parameterised SQL through Prisma's
+// raw query API, so these models mirror the tables without relation fields.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model accounts {
+  sub String @id
+  username String
+  email String?
+  name String?
+  picture String?
+  password_hash String?
+  role String @default("student")
+  status String @default("pending")
+  approved_at BigInt?
+  approved_by String?
+  suspended_at BigInt?
+  last_seen_at BigInt
+  created_at BigInt
+  updated_at BigInt
+}
+
+model sessions {
+  token String @id
+  sub String
+  created_at BigInt
+  expires_at BigInt
+}
+
+model platform_settings {
+  key String @id
+  value String
+  updated_at BigInt
+}
+
+model courses {
+  id String @id
+  owner_sub String
+  title String
+  code String?
+  term String?
+  instructor String?
+  description String?
+  color String @default("#6d5efc")
+  topics_json String @default("[]")
+  archived Int @default(0)
+  created_at BigInt
+  updated_at BigInt
+}
+
+model documents {
+  id String @id
+  owner_sub String
+  course_id String?
+  title String
+  kind String
+  mime String
+  bytes BigInt @default(0)
+  r2_key String
+  status String @default("queued")
+  status_message String?
+  page_count Int?
+  extracted_chars Int @default(0)
+  text String?
+  tags_json String @default("[]")
+  created_at BigInt
+  updated_at BigInt
+}
+
+model document_chunks {
+  id String @id
+  owner_sub String
+  document_id String
+  course_id String?
+  ordinal Int
+  content String
+}
+
+model notes {
+  id String @id
+  owner_sub String
+  course_id String?
+  document_id String?
+  title String
+  body String @default("")
+  pinned Int @default(0)
+  tags_json String @default("[]")
+  created_at BigInt
+  updated_at BigInt
+}
+
+model decks {
+  id String @id
+  owner_sub String
+  course_id String?
+  title String
+  description String?
+  color String @default("#6d5efc")
+  last_studied_at BigInt?
+  created_at BigInt
+  updated_at BigInt
+}
+
+model cards {
+  id String @id
+  owner_sub String
+  deck_id String
+  front String
+  back String
+  hint String?
+  tags_json String @default("[]")
+  position Int @default(0)
+  created_at BigInt
+  updated_at BigInt
+}
+
+model card_state {
+  card_id String @id
+  owner_sub String
+  deck_id String
+  ease Float @default(2.5)
+  interval_days Float @default(0)
+  reps Int @default(0)
+  lapses Int @default(0)
+  due_at BigInt?
+  last_reviewed_at BigInt?
+  correct Int @default(0)
+  incorrect Int @default(0)
+}
+
+model reviews {
+  id String @id
+  owner_sub String
+  card_id String
+  deck_id String
+  course_id String?
+  rating String
+  correct Int
+  duration_ms Int @default(0)
+  created_at BigInt
+}
+
+model quizzes {
+  id String @id
+  owner_sub String
+  course_id String?
+  title String
+  description String?
+  time_limit_sec Int?
+  created_at BigInt
+  updated_at BigInt
+}
+
+model quiz_questions {
+  id String @id
+  owner_sub String
+  quiz_id String
+  kind String
+  prompt String
+  options_json String @default("[]")
+  answer String
+  explanation String?
+  topic String?
+  points Int @default(1)
+  position Int @default(0)
+}
+
+model quiz_attempts {
+  id String @id
+  owner_sub String
+  quiz_id String
+  course_id String?
+  started_at BigInt
+  finished_at BigInt?
+  score Float @default(0)
+  max_score Float @default(0)
+  duration_ms Int @default(0)
+  timed Int @default(0)
+  needs_review Int @default(0)
+}
+
+model quiz_answers {
+  id String @id
+  owner_sub String
+  attempt_id String
+  question_id String
+  topic String?
+  response String @default("")
+  awarded Float?
+  correct Int?
+  feedback String?
+  created_at BigInt
+}
+
+model assignments {
+  id String @id
+  owner_sub String
+  course_id String?
+  title String
+  details String?
+  due_at BigInt?
+  priority String @default("medium")
+  status String @default("todo")
+  completed_at BigInt?
+  created_at BigInt
+  updated_at BigInt
+}
+
+model activity {
+  id String @id
+  owner_sub String
+  kind String
+  label String
+  course_id String?
+  minutes Int @default(0)
+  created_at BigInt
+}
+
+model tutor_threads {
+  id String @id
+  owner_sub String
+  course_id String?
+  mode String
+  title String
+  created_at BigInt
+  updated_at BigInt
+}
+
+model tutor_messages {
+  id String @id
+  owner_sub String
+  thread_id String
+  role String
+  content String
+  mode String?
+  grounding String?
+  sources_json String @default("[]")
+  provider String?
+  created_at BigInt
+}
+
+model tutor_memory {
+  id String @id
+  owner_sub String
+  domain String
+  key String
+  value String
+  weight Float @default(0.5)
+  updated_at BigInt
+}
+
+model tutor_usage {
+  id String @id
+  owner_sub String
+  thread_id String?
+  provider String
+  model String
+  prompt_tokens Int @default(0)
+  completion_tokens Int @default(0)
+  created_at BigInt
+}
+
+model exam_papers {
+  id String @id
+  owner_sub String
+  course_id String
+  document_id String?
+  title String
+  year Int?
+  verified Int @default(0)
+  verified_at BigInt?
+  created_at BigInt
+  updated_at BigInt
+}
+
+model exam_questions {
+  id String @id
+  owner_sub String
+  exam_id String
+  course_id String
+  ordinal Int
+  text String
+  topic String?
+  marks Int?
+  kind String @default("unknown")
+}
+
+model notifications {
+  id String @id
+  owner_sub String
+  kind String @default("info")
+  title String
+  body String?
+  href String?
+  read_at BigInt?
+  created_at BigInt
+}
+
+model audit_log {
+  id String @id
+  actor_sub String
+  action String
+  target String?
+  detail_json String?
+  created_at BigInt
+}
+
+model exports {
+  id String @id
+  owner_sub String
+  kind String @default("workspace")
+  bytes BigInt @default(0)
+  tables Int @default(0)
+  r2_key String?
+  created_at BigInt
+}
+
+model backups {
+  id String @id
+  r2_key String
+  bytes BigInt @default(0)
+  tables Int @default(0)
+  rows Int @default(0)
+  status String @default("complete")
+  trigger String @default("manual")
+  created_at BigInt
+}
