@@ -108,7 +108,7 @@ export function Admin() {
                   ['Status', overview.ai.configured ? 'Connected' : 'Not configured (extractive tutor)'],
                   ['Provider', overview.ai.provider],
                   ['Model', overview.ai.model],
-                  ['Replies (7 days)', String(overview.ai.requests7d)],
+                  ['AI requests (7 days)', String(overview.ai.requests7d)],
                   ['Tokens (7 days)', overview.ai.tokens7d.toLocaleString()],
                 ].map(([label, value]) => (
                   <div key={label} className="flex items-center justify-between gap-3">
@@ -222,10 +222,10 @@ export function Admin() {
                   <option value="closed">Closed — no new accounts</option>
                 </Select>
               </Field>
-              <Field label="AI Tutor">
+              <Field label="AI features">
                 <Select value={settings.aiEnabled ? 'on' : 'off'} onChange={(e) => updateSettings({ aiEnabled: e.target.value === 'on' })}>
                   <option value="on">Enabled</option>
-                  <option value="off">Disabled for all accounts</option>
+                  <option value="off">Disabled for Tutor and generation</option>
                 </Select>
               </Field>
               <Field label="Tutor daily reply limit" hint="Per account, resets at midnight UTC.">

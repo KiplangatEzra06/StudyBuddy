@@ -90,6 +90,7 @@ export interface DocumentSummary {
   bytes: number
   status: DocumentStatus
   statusMessage: string | null
+  aiProcessingAllowed: boolean
   pageCount: number | null
   extractedChars: number
   chunkCount: number
@@ -104,6 +105,19 @@ export interface DocumentDetail extends DocumentSummary {
   extractable: boolean
   examPaperId: string | null
 }
+
+export type ContentGenerationInput = {
+  kind: 'note' | 'flashcards' | 'quiz'
+  courseId: string
+  topic: string
+  count: number
+  difficulty: 'introductory' | 'intermediate' | 'advanced'
+}
+
+export type GeneratedContent =
+  | { kind: 'note'; content: { title: string; body: string; tags: string[] } }
+  | { kind: 'flashcards'; content: { title: string; description: string; cards: { front: string; back: string; hint: string | null }[] } }
+  | { kind: 'quiz'; content: { title: string; description: string; questions: { kind: QuestionKind; prompt: string; options: string[]; answer: string; explanation: string; topic: string; points: number }[] } }
 
 // ---------------------------------------------------------------------------
 // Notes

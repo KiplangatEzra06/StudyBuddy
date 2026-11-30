@@ -200,9 +200,11 @@ export function Card({ className, children, ...rest }: ComponentPropsWithoutRef<
 
 function useOverlay(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCloseRef.current()
     document.addEventListener('keydown', onKey)
     const previous = document.activeElement as HTMLElement | null
     const timer = window.setTimeout(() => {
@@ -214,7 +216,7 @@ function useOverlay(open: boolean, onClose: () => void) {
       window.clearTimeout(timer)
       previous?.focus?.()
     }
-  }, [open, onClose])
+  }, [open])
   return ref
 }
 

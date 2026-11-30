@@ -1,8 +1,9 @@
-import { ListChecks, Plus } from 'lucide-react'
+import { ListChecks, Plus, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
+import { AiContentGenerator } from '../components/AiContentGenerator'
 import { quizzesApi, useAction, useCourses, useQuizHistory, useQuizzes } from '../lib/api'
 import { relativeTime } from '../lib/format'
 
@@ -11,6 +12,7 @@ export function Quizzes() {
   const { data: courses } = useCourses()
   const { data: history } = useQuizHistory()
   const [open, setOpen] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [courseId, setCourseId] = useState('')
@@ -39,9 +41,14 @@ export function Quizzes() {
         title="Quizzes"
         subtitle="Multiple choice, true/false and short answer. Objective answers are graded automatically; short answers wait for review."
         actions={
-          <Button variant="primary" onClick={() => setOpen(true)}>
-            <Plus /> New quiz
-          </Button>
+          <>
+            <Button onClick={() => setGenerating(true)}>
+              <Sparkles /> Generate with AI
+            </Button>
+            <Button variant="primary" onClick={() => setOpen(true)}>
+              <Plus /> New quiz
+            </Button>
+          </>
         }
       />
 
@@ -147,6 +154,13 @@ export function Quizzes() {
           </Field>
         </div>
       </Dialog>
+      <AiContentGenerator
+        kind="quiz"
+        open={generating}
+        courses={courses?.items ?? []}
+        onClose={() => setGenerating(false)}
+        onSaved={(id) => navigate(`/quizzes/${id}`)}
+      />
     </div>
   )
 }

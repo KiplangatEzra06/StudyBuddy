@@ -1,8 +1,9 @@
-import { NotebookPen, Pin, Plus, Search, Trash2 } from 'lucide-react'
+import { NotebookPen, Pin, Plus, Search, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 
 import type { Note } from '../../shared/types'
+import { AiContentGenerator } from '../components/AiContentGenerator'
 import { Badge, Button, Card, ConfirmDialog, EmptyState, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
 import { notesApi, useAction, useCourses, useNotes } from '../lib/api'
 import { relativeTime } from '../lib/format'
@@ -26,6 +27,7 @@ export function Notes() {
   })
   const [confirming, setConfirming] = useState(false)
   const [creating, setCreating] = useState(false)
+  const [generating, setGenerating] = useState(false)
 
   const create = useAction(notesApi.create, ['notes', 'dashboard'])
   const update = useAction((input: { id: string; patch: Record<string, unknown> }) => notesApi.update(input.id, input.patch), ['notes'])
@@ -91,9 +93,14 @@ export function Notes() {
         title="Notes"
         subtitle="Your own writing, saved independently of AI. Notes are also searchable context for the Tutor."
         actions={
-          <Button variant="primary" onClick={startNew}>
-            <Plus /> New note
-          </Button>
+          <>
+            <Button onClick={() => setGenerating(true)}>
+              <Sparkles /> Generate with AI
+            </Button>
+            <Button variant="primary" onClick={startNew}>
+              <Plus /> New note
+            </Button>
+          </>
         }
       />
 
@@ -239,6 +246,14 @@ export function Notes() {
         loading={remove.isPending}
         title="Delete this note?"
         description="The note is removed from your workspace. Export first if you want to keep a copy."
+      />
+      <AiContentGenerator
+        kind="note"
+        open={generating}
+        courses={courses?.items ?? []}
+        initialCourseId={courseFilter}
+        onClose={() => setGenerating(false)}
+        onSaved={(id, courseId) => setParams({ note: id, course: courseId })}
       />
     </div>
   )

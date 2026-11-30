@@ -13,6 +13,7 @@ import { createBackup } from './services/admin'
 import { account } from './routes/account'
 import { admin } from './routes/admin'
 import { assignments } from './routes/assignments'
+import { ai } from './routes/ai'
 import { auth } from './routes/auth'
 import { courses } from './routes/courses'
 import { documents } from './routes/documents'
@@ -97,6 +98,7 @@ app.use('/api/notes', requireActive, notes)
 app.use('/api/flashcards', requireActive, flashcards)
 app.use('/api/quizzes', requireActive, quizzes)
 app.use('/api/assignments', requireActive, assignments)
+app.use('/api/ai', requireActive, ai)
 app.use('/api/tutor', requireActive, tutor)
 app.use('/api/exams', requireActive, exams)
 app.use('/api/admin', requireActive, requireAdmin, admin)

@@ -8,6 +8,7 @@ import type {
   Attempt,
   AuditEntry,
   Course,
+  ContentGenerationInput,
   DashboardData,
   Deck,
   DocumentDetail,
@@ -16,6 +17,7 @@ import type {
   ExamPaper,
   ExamQuestion,
   ExportSummary,
+  GeneratedContent,
   Me,
   Note,
   Notification,
@@ -233,7 +235,7 @@ export const coursesApi = {
 
 export const documentsApi = {
   upload: (form: FormData) => api<{ document: DocumentDetail }>('/documents', { method: 'POST', body: form }),
-  update: (id: string, input: { title?: string; courseId?: string | null; tags?: string[] }) => api<{ document: DocumentDetail }>(`/documents/${id}`, { method: 'PATCH', json: input }),
+  update: (id: string, input: { title?: string; courseId?: string | null; tags?: string[]; aiProcessingAllowed?: boolean }) => api<{ document: DocumentDetail }>(`/documents/${id}`, { method: 'PATCH', json: input }),
   reprocess: (id: string) => api<{ document: DocumentDetail }>(`/documents/${id}/reprocess`, { method: 'POST' }),
   remove: (id: string) => api<{ ok: true }>(`/documents/${id}`, { method: 'DELETE' }),
 }
@@ -246,7 +248,7 @@ export const notesApi = {
 }
 
 export const decksApi = {
-  create: (input: { title: string; description?: string | null; courseId?: string | null; cards?: { front: string; back: string }[] }) =>
+  create: (input: { title: string; description?: string | null; courseId?: string | null; cards?: { front: string; back: string; hint?: string | null; tags?: string[] }[] }) =>
     api<{ deck: Deck }>('/flashcards/decks', { method: 'POST', json: input }),
   update: (id: string, input: Record<string, unknown>) => api<{ deck: Deck }>(`/flashcards/decks/${id}`, { method: 'PATCH', json: input }),
   remove: (id: string) => api<{ ok: true }>(`/flashcards/decks/${id}`, { method: 'DELETE' }),
@@ -287,6 +289,10 @@ export const tutorApi = {
     }),
   removeMemory: (id: string) => api<{ ok: true }>(`/tutor/memory/${id}`, { method: 'DELETE' }),
   clearMemory: (domain?: string) => api<{ ok: true }>(`/tutor/memory${domain ? `?domain=${domain}` : ''}`, { method: 'DELETE' }),
+}
+
+export const aiContentApi = {
+  generate: (input: ContentGenerationInput) => api<{ result: GeneratedContent }>('/ai/generate', { method: 'POST', json: input }),
 }
 
 export const examsApi = {

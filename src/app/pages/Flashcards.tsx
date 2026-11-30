@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import { ProgressBar } from '../components/bits'
+import { AiContentGenerator } from '../components/AiContentGenerator'
 import { Badge, Button, Card, Dialog, EmptyState, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
 import { decksApi, useAction, useCourses, useDecks, useMe } from '../lib/api'
 import { relativeTime } from '../lib/format'
@@ -12,6 +13,7 @@ export function Flashcards() {
   const { data: courses } = useCourses()
   const { data: me } = useMe()
   const [open, setOpen] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [courseId, setCourseId] = useState('')
@@ -54,6 +56,9 @@ export function Flashcards() {
                 <Button variant="primary">Review {me.badges.dueCards} due</Button>
               </Link>
             )}
+            <Button onClick={() => setGenerating(true)}>
+              <Sparkles /> Generate with AI
+            </Button>
             <Button onClick={() => setOpen(true)}>
               <Plus /> New deck
             </Button>
@@ -166,6 +171,13 @@ export function Flashcards() {
           </Field>
         </div>
       </Dialog>
+      <AiContentGenerator
+        kind="flashcards"
+        open={generating}
+        courses={courses?.items ?? []}
+        onClose={() => setGenerating(false)}
+        onSaved={(id) => navigate(`/flashcards/${id}`)}
+      />
     </div>
   )
 }

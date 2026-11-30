@@ -92,6 +92,7 @@ documents.patch('/:id', async (req, res) => {
       title: z.string().trim().min(1).max(120).optional(),
       courseId: z.string().nullable().optional(),
       tags: z.array(z.string().trim().min(1).max(32)).max(8).optional(),
+      aiProcessingAllowed: z.boolean().optional(),
     }),
   )
   const existing = await req.db.prepare(`SELECT * FROM documents WHERE owner_sub = ? AND id = ?`).bind(owner, req.params.id).first<Record<string, unknown>>()
@@ -102,11 +103,12 @@ documents.patch('/:id', async (req, res) => {
   }
   await req.db.batch([
     req.db
-      .prepare(`UPDATE documents SET title = ?, course_id = ?, tags_json = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)
+      .prepare(`UPDATE documents SET title = ?, course_id = ?, tags_json = ?, ai_processing_allowed = ?, updated_at = ? WHERE owner_sub = ? AND id = ?`)
       .bind(
         input.title ?? (existing.title as string),
         input.courseId === undefined ? (existing.course_id as string | null) : input.courseId,
         JSON.stringify(input.tags ?? (JSON.parse((existing.tags_json as string) || '[]') as string[])),
+        input.aiProcessingAllowed === undefined ? Number(existing.ai_processing_allowed ?? 0) : input.aiProcessingAllowed ? 1 : 0,
         Date.now(),
         owner,
         req.params.id,

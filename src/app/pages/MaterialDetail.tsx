@@ -2,7 +2,7 @@ import { ArrowLeft, Download, FileText, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { Badge, Button, Card, ConfirmDialog, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
+import { Badge, Button, Card, Checkbox, ConfirmDialog, Field, Input, PageHeader, Select, Skeleton, Textarea, useToast } from '../components/ui'
 import { documentsApi, useAction, useCourses, useDocument, useDocumentText } from '../lib/api'
 import { fileSize, longDate } from '../lib/format'
 
@@ -16,10 +16,11 @@ export function MaterialDetail() {
   const [title, setTitle] = useState('')
   const [courseId, setCourseId] = useState('')
   const [tags, setTags] = useState('')
+  const [aiProcessingAllowed, setAiProcessingAllowed] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [showText, setShowText] = useState(false)
 
-  const update = useAction((input: { id: string; title: string; courseId: string | null; tags: string[] }) => documentsApi.update(input.id, { title: input.title, courseId: input.courseId, tags: input.tags }), ['document', 'documents'])
+  const update = useAction((input: { id: string; title: string; courseId: string | null; tags: string[]; aiProcessingAllowed: boolean }) => documentsApi.update(input.id, { title: input.title, courseId: input.courseId, tags: input.tags, aiProcessingAllowed: input.aiProcessingAllowed }), ['document', 'documents'])
   const reprocess = useAction((documentId: string) => documentsApi.reprocess(documentId), ['document', 'documents', 'document-text'])
   const remove = useAction((documentId: string) => documentsApi.remove(documentId), ['documents', 'dashboard'])
 
@@ -28,6 +29,7 @@ export function MaterialDetail() {
     setTitle(data.document.title)
     setCourseId(data.document.courseId ?? '')
     setTags(data.document.tags.join(', '))
+    setAiProcessingAllowed(data.document.aiProcessingAllowed)
   }, [data])
 
   if (isLoading) return <Skeleton className="h-72" />
@@ -110,13 +112,19 @@ export function MaterialDetail() {
               <Field label="Tags" hint="Comma separated.">
                 <Textarea value={tags} onChange={(e) => setTags(e.target.value)} className="min-h-[52px]" />
               </Field>
+              <label className="flex items-start gap-2.5 rounded-control bg-surface-2/70 p-3 text-[12px] leading-relaxed">
+                <Checkbox checked={aiProcessingAllowed} onChange={(e) => setAiProcessingAllowed(e.target.checked)} />
+                <span>
+                  Allow this material to be sent to the configured AI provider for generation and Tutor responses. This is off by default; save changes to apply.
+                </span>
+              </label>
               <Button
                 variant="primary"
                 className="w-full"
                 loading={update.isPending}
                 onClick={() =>
                   update.mutate(
-                    { id: document.id, title: title.trim() || document.title, courseId: courseId || null, tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean) },
+                    { id: document.id, title: title.trim() || document.title, courseId: courseId || null, tags: tags.split(',').map((tag) => tag.trim()).filter(Boolean), aiProcessingAllowed },
                     { onSuccess: () => toast('Document updated') },
                   )
                 }

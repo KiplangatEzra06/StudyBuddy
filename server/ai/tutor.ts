@@ -146,6 +146,7 @@ export async function runTutor(env: Env, db: D1Database, request: TutorRequest):
   const retrieval = await retrieve(db, request.account.sub, request.question, {
     courseId: request.courseId,
     limit: request.mode === 'summarise' || request.mode === 'quiz_me' ? 8 : 5,
+    externalAiOnly: config.configured,
   })
   const memory = await memoryContext(db, request.account.sub, request.courseId)
 
@@ -156,6 +157,7 @@ export async function runTutor(env: Env, db: D1Database, request: TutorRequest):
     const fallback = await retrieve(db, request.account.sub, request.courseTitle ?? 'lecture notes summary', {
       courseId: request.courseId,
       limit: 6,
+      externalAiOnly: config.configured,
     })
     sources = fallback.sources
   }
@@ -246,7 +248,7 @@ export async function tutorUsageToday(db: D1Database, owner: string): Promise<nu
 export async function recordUsage(
   db: D1Database,
   owner: string,
-  threadId: string,
+  threadId: string | null,
   reply: { provider: string; model: string; promptTokens: number; completionTokens: number },
 ): Promise<void> {
   await db

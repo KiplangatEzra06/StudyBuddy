@@ -25,7 +25,12 @@ const deckSchema = z.object({
   description: z.string().trim().max(400).nullish(),
   courseId: z.string().nullish(),
   cards: z
-    .array(z.object({ front: z.string().trim().min(1).max(400), back: z.string().trim().min(1).max(1200) }))
+    .array(z.object({
+      front: z.string().trim().min(1).max(400),
+      back: z.string().trim().min(1).max(1200),
+      hint: z.string().trim().max(300).nullish(),
+      tags: z.array(z.string().trim().min(1).max(32)).max(5).optional(),
+    }))
     .max(300)
     .optional(),
 })

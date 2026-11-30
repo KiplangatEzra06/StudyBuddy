@@ -94,7 +94,7 @@ export async function getDeckCards(db: D1Database, owner: string, deckId: string
 export async function createDeck(
   db: D1Database,
   owner: string,
-  input: { title: string; description: string | null; courseId: string | null; cards?: { front: string; back: string }[] },
+  input: { title: string; description: string | null; courseId: string | null; cards?: { front: string; back: string; hint?: string | null; tags?: string[] }[] },
 ): Promise<Deck> {
   const deckId = id()
   const t = now()
@@ -104,8 +104,8 @@ export async function createDeck(
       .bind(deckId, owner, input.courseId, input.title, input.description, t, t),
     ...(input.cards ?? []).map((card, i) =>
       db
-        .prepare(`INSERT INTO cards (id, owner_sub, deck_id, front, back, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
-        .bind(id(), owner, deckId, card.front, card.back, i, t, t),
+        .prepare(`INSERT INTO cards (id, owner_sub, deck_id, front, back, hint, tags_json, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .bind(id(), owner, deckId, card.front, card.back, card.hint ?? null, JSON.stringify(card.tags ?? []), i, t, t),
     ),
   ]
   for (let i = 0; i < statements.length; i += 40) await db.batch(statements.slice(i, i + 40))

@@ -67,6 +67,7 @@ model documents {
   r2_key String
   status String @default("queued")
   status_message String?
+  ai_processing_allowed Int @default(0)
   page_count Int?
   extracted_chars Int @default(0)
   text String?

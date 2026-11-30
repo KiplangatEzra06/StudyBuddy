@@ -69,7 +69,7 @@ export async function retrieve(
   db: D1Database,
   owner: string,
   query: string,
-  options: { courseId?: string | null; limit?: number; includeNotes?: boolean; includeCards?: boolean } = {},
+  options: { courseId?: string | null; limit?: number; includeNotes?: boolean; includeCards?: boolean; externalAiOnly?: boolean; snippetLength?: number } = {},
 ): Promise<RetrievedContext> {
   const limit = options.limit ?? 6
   const terms = [...new Set(tokens(query))].slice(0, 12)
@@ -80,7 +80,7 @@ export async function retrieve(
     .prepare(
       `SELECT ch.id, ch.document_id, ch.ordinal, ch.content, d.title AS document_title
        FROM document_chunks ch JOIN documents d ON d.id = ch.document_id
-       WHERE ch.owner_sub = ? ${options.courseId ? 'AND ch.course_id = ?' : ''}
+       WHERE ch.owner_sub = ? ${options.courseId ? 'AND ch.course_id = ?' : ''} ${options.externalAiOnly ? "AND d.ai_processing_allowed = 1 AND d.status = 'ready'" : ''}
        ORDER BY d.created_at DESC LIMIT 600`,
     )
     .bind(...(options.courseId ? [owner, options.courseId] : [owner]))
@@ -140,7 +140,7 @@ export async function retrieve(
       documentId: entry.candidate.documentId,
       documentTitle: entry.candidate.title,
       ordinal: entry.candidate.ordinal,
-      snippet: snippet(entry.candidate.text, terms),
+      snippet: snippet(entry.candidate.text, terms, options.snippetLength ?? 320),
     })),
   }
 }

@@ -193,6 +193,7 @@ export function mapDocument(r: Row, excerpt = ''): DocumentDetail {
     bytes: Number(r.bytes ?? 0),
     status: r.status as DocumentStatus,
     statusMessage: (r.status_message as string | null) ?? null,
+    aiProcessingAllowed: r.ai_processing_allowed === 1,
     pageCount: r.page_count === null || r.page_count === undefined ? null : Number(r.page_count),
     extractedChars: Number(r.extracted_chars ?? 0),
     chunkCount: Number(r.chunk_count ?? 0),
